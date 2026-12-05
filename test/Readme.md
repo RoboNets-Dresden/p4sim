@@ -15,7 +15,7 @@ No environment variable is needed, and suites can run in parallel.
 
 ## Suites
 
-24 suites, 293 test cases (291 with a BMv2 without
+24 suites, 295 test cases (293 with a BMv2 without
 [`patches/bmv2-meter-clock.patch`](../patches/bmv2-meter-clock.patch), see
 `p4-packet`). The first seven do not need BMv2.
 

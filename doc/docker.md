@@ -98,6 +98,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work p4sim \
   Ubuntu 22.04 with Docker 29 and the older builder. The p4c image exists only for
   amd64.
 - The GitHub workflow `.github/workflows/docker.yml` builds the image with
-  `NS3_FILTER=p4sim` and runs `test/run-tests.sh` for every pull request. Pushes
+  `NS3_FILTER=p4sim` and runs `test/run-tests.sh` for every pull request that
+  changes more than documentation (Markdown files, `doc/`, the licenses). Pushes
   to `main` and a weekly run keep the layers in the GitHub Actions cache, so a
   pull request usually compiles only P4sim.

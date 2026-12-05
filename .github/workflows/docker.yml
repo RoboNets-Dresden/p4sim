@@ -7,17 +7,37 @@
 # and the weekly run store them, and pull requests reuse them, so a pull request
 # that changes only P4sim compiles only P4sim (apt, Thrift, BMv2 and the ns-3
 # modules come from the cache).
+#
+# A change to documentation only (Markdown files, doc/, the licenses) runs
+# nothing: the build and the tests read none of these files. A pull request
+# runs as soon as one of its files is something else.
 name: Docker build and tests
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'doc/**'
+      - 'LICENSE'
+      - 'LICENSES/**'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'doc/**'
+      - 'LICENSE'
+      - 'LICENSES/**'
   workflow_dispatch:
   # Weekly on main: GitHub removes cache entries unused for 7 days, and a new
   # ubuntu:24.04 image would otherwise leave pull requests without a cache
   schedule:
     - cron: '17 3 * * 1'
+
+# A new push to a pull request cancels the run of the push before. Runs on main,
+# weekly and by hand each have their own group and are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

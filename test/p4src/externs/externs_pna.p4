@@ -26,7 +26,8 @@ header ext_t {
     bit<16> csum;   // out: Internet checksum of a..d
     bit<16> rnd;    // out: random number from 100 to 200
     bit<8>  rnd_ok; // out: 1 if rnd is in that range
-    bit<8>  pad;
+    bit<8>  h0;     // out: hash of a..d with base 7 and max 0, which counts as
+                    // max 1 (as in BMv2 1.15.9): 7
 }
 
 struct headers_t {
@@ -79,6 +80,8 @@ control MainControlImpl(inout headers_t hdr, inout metadata_t meta,
             hdr.ext.color = 0;
         }
         hdr.ext.crc = crc16.get_hash({hdr.ext.a, hdr.ext.b, hdr.ext.c, hdr.ext.d});
+        hdr.ext.h0 = (bit<8>) crc16.get_hash(16w7, {hdr.ext.a, hdr.ext.b, hdr.ext.c, hdr.ext.d},
+                                             16w0);
         hdr.ext.csum = meta.csum;
         hdr.ext.rnd = rand.read();
         if (hdr.ext.rnd >= 100 && hdr.ext.rnd <= 200) {

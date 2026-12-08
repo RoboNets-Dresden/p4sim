@@ -8,7 +8,7 @@
  *
  */
 
-// P4sim: count() checks the index in every build; otherwise as in BMv2 1.15.8.
+// P4sim: count() checks the index in every build; otherwise as in BMv2 1.15.9.
 
 
 #include "psa_counter.h"

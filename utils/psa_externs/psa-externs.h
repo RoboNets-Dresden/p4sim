@@ -6,7 +6,7 @@
 #define P4SIM_PSA_EXTERNS_H
 
 /**
- * The externs of BMv2 1.15.8's psa_switch: Counter, Hash, InternetChecksum,
+ * The externs of BMv2 1.15.9's psa_switch: Counter, Hash, InternetChecksum,
  * Meter and Random (utils/psa_externs). They register themselves when the
  * P4sim library is loaded. PNA programs use the same ones: BMv2's pna_nic has
  * identical copies under the same names.

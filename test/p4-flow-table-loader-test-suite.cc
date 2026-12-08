@@ -434,7 +434,7 @@ class FlowTableCliEndsTestCase : public TestCase
 
 /**
  * \ingroup p4sim-tests
- * pvs_add and pvs_remove of values of 16 and 12 bits, which BMv2 1.15.8's CLI
+ * pvs_add and pvs_remove of values of 16 and 12 bits, which BMv2 1.15.9's CLI
  * sends with a byte too many (Python 3 divides (bitwidth + 7) / 8 as floats),
  * at which BMv2 stops on an assertion: the loader sends the bytes that BMv2
  * expects, zeros for a value below zero (as the CLI's int_to_bytes()), and

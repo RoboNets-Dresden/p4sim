@@ -179,18 +179,18 @@ the run time in the default build.
   - `set_pkg_config_env.sh` also writes `boost_system.pc` (Boost 1.83,
     `-lboost_system`), which P4sim does not use; Ubuntu 26.04 has Boost 1.90 and
     no `libboost_system`. Drop it, or derive the Boost version.
-  - Upstream fix for `psa_switch_CLI` (1.15.8): `mirroring_delete` calls
+  - Upstream fix for `psa_switch_CLI` (1.15.9): `mirroring_delete` calls
     `mirroring_mapping_delete`, which the `psa_switch` service does not have;
     and the CLI does not import `InvalidMirroringOperation`, so any failed
     mirroring command raises a `NameError`. Both end the CLI.
-  - Upstream fix for BMv2's install (1.15.8): `include/Makefile.am` does not
+  - Upstream fix for BMv2's install (1.15.9): `include/Makefile.am` does not
     install `bm/bm_sim/event_observer.h`, which the installed `event_logger.h`
     includes; P4sim carries a copy (`utils/bm-event-observer.h`).
-  - Upstream fix for BMI (1.15.8): `bmi_port_destroy_mgr()` joins the port
+  - Upstream fix for BMI (1.15.9): `bmi_port_destroy_mgr()` joins the port
     manager's thread even when the manager was never started, which crashes
     with glibc 2.43 (Ubuntu 26.04). P4sim is not affected: its switches have a
     device manager without ports instead of BMI.
-  - Upstream fix for BMv2's action profiles (1.15.8, also its main branch):
+  - Upstream fix for BMv2's action profiles (1.15.9, also its main branch):
     `ActionProfile::reset_state()` does not free the handles of the groups, so
     reading the groups afterwards (`act_prof_dump`) writes past the end of a
     vector, and a new group gets a handle that BMv2 no longer holds;

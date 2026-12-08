@@ -196,7 +196,7 @@ template struct PhvSourceAccess<&bm::SwitchWContexts::phv_source>;
  * manager. Without this one, init_from_options_parser() creates BMv2's default
  * device manager (BMI), whose destructor joins a thread that only a start
  * creates: with glibc 2.43 (Ubuntu 26.04) every simulation then crashes at its
- * end (BMv2 1.15.8, bmi_port_destroy_mgr()). This one starts no thread and
+ * end (BMv2 1.15.9, bmi_port_destroy_mgr()). This one starts no thread and
  * opens no socket.
  */
 class NoPortsDevMgr : public bm::DevMgrIface
@@ -674,7 +674,7 @@ P4SwitchCore::mt_clear_entries(bm::cxt_id_t cxt_id,
 bm::RuntimeInterface::ErrorCode
 P4SwitchCore::reset_state()
 {
-    // BMv2's ActionProfile::reset_state() (1.15.8, also its main branch in
+    // BMv2's ActionProfile::reset_state() (1.15.9, also its main branch in
     // December 2026) forgets the groups of an action selector but not their
     // handles: reading the groups afterwards writes past the end of a vector,
     // and a new group gets a handle that BMv2 no longer holds. Deleting the

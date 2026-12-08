@@ -2,7 +2,7 @@
 
 P4sim is an ns-3 module: it lives in `contrib/p4sim` of an ns-3 tree and needs
 BMv2 (its libraries, headers and runtime CLIs) and the P4 compiler p4c. It builds
-with ns-3.39 to ns-3.49 and is tested with ns-3.39 and ns-3.49 and BMv2 1.15.8, on
+with ns-3.39 to ns-3.49 and is tested with ns-3.39 and ns-3.49 and BMv2 1.15.9, on
 Ubuntu 24.04 and 26.04.
 
 - [Quick installation](#quick-installation) with `install.sh` *(recommended)*
@@ -37,7 +37,7 @@ passed test suites and examples.
 | Step | What | Where |
 |---|---|---|
 | `apt` | Build tools, CMake, Ninja, ccache, Thrift and the libraries of BMv2 and P4sim from Ubuntu; p4c, prebuilt, from the p4lang repository (`home:p4lang` on download.opensuse.org) | system |
-| `bmv2` | BMv2 1.15.8 from source, with P4sim's patch for its log macros: shared libraries, the targets `simple_switch` and `psa_switch`, and the runtime CLIs | `/usr/local` |
+| `bmv2` | BMv2 1.15.9 from source, with P4sim's patches for its log macros, its meter clock and its field writes: shared libraries, the targets `simple_switch` and `psa_switch`, and the runtime CLIs | `/usr/local` |
 | `ns3` | Registers BMv2 for pkg-config (`set_pkg_config_env.sh`), configures ns-3 with the modules P4sim needs and P4sim's tests and examples, and builds it | the ns-3 tree |
 | `test` | p4c, the runtime CLIs, one example, then all test suites and examples of P4sim | |
 
@@ -78,7 +78,7 @@ P4sim, `./ns3 build` is enough.
   BMv2 built with them. A BMv2 that an earlier `install.sh` built is rebuilt with
   them when `install.sh` (or `install.sh bmv2`) runs again; then `./ns3 build`.
 - If a BMv2 is installed in `/usr/local` already, for example by p4lang/tutorials,
-  `install.sh` uses it; `BMV2_REBUILD=1` replaces it by BMv2 1.15.8 with the
+  `install.sh` uses it; `BMV2_REBUILD=1` replaces it by BMv2 1.15.9 with the
   patches. P4sim works with an unpatched BMv2: it runs slower, and its direct
   meters count wall-clock time (a switch whose program has one warns). A BMv2
   elsewhere, such as the package `p4lang-bmv2` in `/usr`, is not used.
@@ -104,7 +104,7 @@ Settings, as environment variables (for example `JOBS=4 ns3.39/contrib/p4sim/ins
 | `JOBS` | one per CPU | Parallel build jobs; use fewer on a machine with little memory |
 | `NS3_MODULES` | `p4sim;nix-vector-routing` | The ns-3 modules to build; set it to change the modules of a configured tree |
 | `NS3_PROFILE` | `default` | ns-3's build profile. `release` (`-O3`, without `NS_LOG` and `NS_ASSERT`) runs simulations 1.1 to 1.8 times as fast, with the same results ([performance.md](performance.md#recommendations)); set it to change the profile of a configured tree |
-| `BMV2_REBUILD` | `0` | `1` builds and installs BMv2 1.15.8 even if a BMv2 is installed |
+| `BMV2_REBUILD` | `0` | `1` builds and installs BMv2 1.15.9 even if a BMv2 is installed |
 | `LOGDIR` | `~/.cache/p4sim-install` | Logs: `install.log`, and one file per build part |
 
 ---
@@ -115,7 +115,7 @@ These steps install the P4 tools with the install script of
 [p4lang/tutorials](https://github.com/p4lang/tutorials), on Ubuntu 24.04. It
 installs more than P4sim needs (Mininet, PI, gRPC, ...), takes **1–2 hours** and
 up to **15 GB** of disk space, and installs the BMv2 and p4c versions that the
-tutorials pin, which may differ from the tested BMv2 1.15.8.
+tutorials pin, which may differ from the tested BMv2 1.15.9.
 
 ### 1. Tools
 

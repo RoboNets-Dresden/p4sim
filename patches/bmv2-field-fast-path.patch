@@ -3,7 +3,7 @@ at every write: when a header is reset (a new packet resets its metadata, and th
 PHV pool resets every header of a PHV that it hands out), when P4sim sets the
 standard metadata of a packet, and when an action assigns a field. Each call
 copies the value, a GMP bignum, twice (two allocations), masks it and exports it.
-This change for BMv2 1.15.8 (include/bm/bm_sim/fields.h) adds two fast paths that
+This change for BMv2 1.15.9 (include/bm/bm_sim/fields.h) adds two fast paths that
 give the same bytes and the same value without the copies: a value of 0, and an
 unsigned, non-saturating field of at most 64 bits with a non-negative value of
 one limb (at most 64 bits), which it masks and writes big-endian itself. Both
@@ -18,7 +18,7 @@ The lines below are from BMv2 (Copyright 2013-present Barefoot Networks, Inc.),
 under the Apache License 2.0.
 
 diff --git a/include/bm/bm_sim/fields.h b/include/bm/bm_sim/fields.h
-index a942056..c032188 100644
+index a1387b4..5d74592 100644
 --- a/include/bm/bm_sim/fields.h
 +++ b/include/bm/bm_sim/fields.h
 @@ -18,6 +18,7 @@

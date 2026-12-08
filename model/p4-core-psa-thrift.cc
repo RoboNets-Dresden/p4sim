@@ -18,7 +18,7 @@
 
 // The "psa_switch" Thrift service of BMv2's psa_switch, which psa_switch_CLI
 // uses for its own commands (mirroring_add, set_queue_depth, get_time_elapsed,
-// ...). The handler follows BMv2 1.15.8
+// ...). The handler follows BMv2 1.15.9
 // (targets/psa_switch/thrift/src/PsaSwitch_server.cpp), on the PSA core.
 
 #include "ns3/p4-core-psa.h"

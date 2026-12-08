@@ -84,7 +84,7 @@ class ExternSwitch
   private:
     void Send(uint8_t idx)
     {
-        // ext_t of externs_*.p4: idx, color, a..d, crc, csum, rnd, rnd_ok, pad
+        // ext_t of externs_*.p4: idx, color, a..d, crc, csum, rnd, rnd_ok, h0
         std::vector<uint8_t> ext(18, 0);
         ext[0] = idx;
         Ptr<Packet> frame = Create<Packet>(ext.data(), ext.size());

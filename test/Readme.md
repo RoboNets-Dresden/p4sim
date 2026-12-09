@@ -15,7 +15,7 @@ No environment variable is needed, and suites can run in parallel.
 
 ## Suites
 
-24 suites, 328 test cases (326 with a BMv2 without
+24 suites, 332 test cases (330 with a BMv2 without
 [`patches/bmv2-meter-clock.patch`](../patches/bmv2-meter-clock.patch), see
 `p4-packet`). The first seven do not need BMv2.
 
@@ -25,7 +25,7 @@ No environment variable is needed, and suites can run in parallel.
 | `p4-topology-reader` | reading a topology file |
 | `p4-p2p-channel` | the P4 point-to-point channel; short frames on a 100 Gbps link keep the exact line rate |
 | `channel-state-test-suite` | the states of the switched-Ethernet channel |
-| `switched-ethernet-host` | the transmit queue of a host device; short frames keep the exact line rate on 100 and 400 Gbps links and at the default rate, 10 Gbps |
+| `switched-ethernet-host` | the transmit queue of a host device; short frames keep the exact line rate on 100 and 400 Gbps links and at the default rate, 10 Gbps; a link between nodes of two systems (`Node::GetSystemId()`, as a parallel simulator gives them) stops the simulation, between hosts and between switches (each in a child process), and nodes of one system run |
 | `p4-queue` | egress queue: capacity, rate, FIFO, per-port rate, priorities |
 | `p4-traffic-manager` | the VOQ + fabric traffic manager |
 | `p4sim` | v1model, PSA and PNA load their program; Thrift ports; `BmLogLevel` and its default, `off`; errors in a flow table are printed with file and line; a switch runs commands again during the simulation; the deprecated `ChannelType` and `EnableTracing` are still accepted |

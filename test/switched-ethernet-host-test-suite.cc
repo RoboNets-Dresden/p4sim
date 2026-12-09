@@ -13,18 +13,30 @@
  * whole number of nanoseconds (64 bytes: 5.12 ns at 100 Gbps, 1.28 ns at
  * 400 Gbps). The simulator rounds each event time to 1 ns, but back-to-back
  * frames must still keep the exact line rate: the rounding must not add up.
+ *
+ * A parallel simulator (MPI, Unison for ns-3) runs the nodes of each system on
+ * its own and knows only point-to-point links between systems: a link between
+ * nodes of two systems stops the simulation when its devices are initialized,
+ * between two hosts and between two switches (each case in a child process,
+ * which the abort ends). Nodes of one system run, also of a system other than 0.
  */
+
+#include "run-in-child.h"
 
 #include "ns3/core-module.h"
 #include "ns3/eth-net-device.h"
 #include "ns3/network-module.h"
+#include "ns3/p4-switch-net-device.h"
 #include "ns3/p4sim-ns3-compat.h"
 #include "ns3/switched-ethernet-channel.h"
 #include "ns3/test.h"
 
 #include <cmath>
+#include <string>
 
 using namespace ns3;
+using p4sim_test::ChildResult;
+using p4sim_test::RunInChild;
 
 namespace
 {
@@ -277,6 +289,73 @@ HostDetachTestCase::DoRun()
     }
 }
 
+/// Two hosts, or two P4 switches without a P4 program (NIC mode), on one link,
+/// their nodes in the given systems
+class LinkSystemsTestCase : public TestCase
+{
+  public:
+    /**
+     * \param switches two P4 switches instead of two hosts
+     * \param systemA the system of the first node
+     * \param systemB the system of the second node
+     */
+    LinkSystemsTestCase(bool switches, uint32_t systemA, uint32_t systemB)
+        : TestCase(std::string(switches ? "Two switches" : "Two hosts") +
+                   (systemA != systemB ? " in systems " + std::to_string(systemA) + " and " +
+                                             std::to_string(systemB) + " stop the simulation"
+                                       : " in system " + std::to_string(systemA) + " run")),
+          m_switches(switches),
+          m_systems{systemA, systemB}
+    {
+    }
+
+  private:
+    void DoRun() override;
+
+    bool m_switches;       ///< two P4 switches instead of two hosts
+    uint32_t m_systems[2]; ///< the systems of the two nodes
+};
+
+void
+LinkSystemsTestCase::DoRun()
+{
+    // An abort ends the process: the simulation runs in a child
+    const ChildResult r = RunInChild([this]() {
+        Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+        for (uint32_t system : m_systems)
+        {
+            Ptr<Node> node = CreateObject<Node>(system);
+            if (m_switches)
+            {
+                Ptr<P4SwitchNetDevice> device = CreateObject<P4SwitchNetDevice>();
+                device->SetAddress(Mac48Address::Allocate());
+                node->AddDevice(device);
+                device->Attach(channel);
+            }
+            else
+            {
+                Ptr<SwitchedEthernetHostDevice> device = CreateObject<SwitchedEthernetHostDevice>();
+                device->SetAddress(Mac48Address::Allocate());
+                node->AddDevice(device);
+                device->Attach(channel);
+            }
+        }
+        Simulator::Run();
+        Simulator::Destroy();
+        std::cout << "The simulation ended" << std::endl;
+    });
+
+    const bool split = m_systems[0] != m_systems[1];
+    NS_TEST_EXPECT_MSG_EQ(r.aborted, split, "Wrong ending, output: " << r.output);
+    const bool refused =
+        r.output.find("share a switched-Ethernet link") != std::string::npos &&
+        r.output.find("(system " + std::to_string(m_systems[0]) + ")") != std::string::npos &&
+        r.output.find("(system " + std::to_string(m_systems[1]) + ")") != std::string::npos;
+    NS_TEST_EXPECT_MSG_EQ(refused, split, "Wrong message, output: " << r.output);
+    const bool ended = r.output.find("The simulation ended") != std::string::npos;
+    NS_TEST_EXPECT_MSG_EQ(ended, !split, "Wrong ending, output: " << r.output);
+}
+
 static class SwitchedEthernetHostTestSuite : public TestSuite
 {
   public:
@@ -289,5 +368,9 @@ static class SwitchedEthernetHostTestSuite : public TestSuite
         AddTestCase(new HostExactRateTestCase(""), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase("100Gbps"), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase("400Gbps"), P4SIM_TEST_QUICK);
+        AddTestCase(new LinkSystemsTestCase(false, 0, 1), P4SIM_TEST_QUICK);
+        AddTestCase(new LinkSystemsTestCase(true, 0, 1), P4SIM_TEST_QUICK);
+        AddTestCase(new LinkSystemsTestCase(false, 1, 1), P4SIM_TEST_QUICK);
+        AddTestCase(new LinkSystemsTestCase(true, 1, 1), P4SIM_TEST_QUICK);
     }
 } g_switchedEthernetHostTestSuite;

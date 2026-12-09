@@ -182,6 +182,11 @@ Scope and Limitations
   during it.  BMv2 cannot
   stop the server, so the Thrift port of a destroyed switch stays open; it
   answers every call with an error.
+* A parallel simulator (|ns3|'s MPI simulators, or the multithreaded simulator
+  of Unison for |ns3|) keeps its systems in step only through point-to-point
+  links.  A switched-Ethernet link between nodes of two systems stops the
+  simulation when its devices are initialized (``doc/switch.md``); connect the
+  systems with P4 point-to-point links.
 
 ``doc/TODO.md`` in the module lists the open items.
 
@@ -463,7 +468,7 @@ Troubleshooting
 Validation
 **********
 
-The module has 24 test suites with 328 test cases, from unit tests of
+The module has 24 test suites with 332 test cases, from unit tests of
 single classes to packet tests that send frames through a switch and check the
 frames that leave it (``p4-packet``, with test files in the format of p4c's
 STF).  Among them:

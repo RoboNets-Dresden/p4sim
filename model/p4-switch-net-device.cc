@@ -420,6 +420,15 @@ P4SwitchNetDevice::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
 
+    // A parallel simulator has given the nodes their systems by now
+    for (const Ptr<SwitchedEthernetChannel>& channel : m_portChannels)
+    {
+        if (channel)
+        {
+            channel->CheckOneSystem();
+        }
+    }
+
     // NIC / passthrough mode: no JSON configured, no P4 core needed.
     if (m_jsonPath.empty())
     {

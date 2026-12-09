@@ -122,6 +122,7 @@ class SwitchedEthernetHostDevice : public NetDevice
     bool SupportsSendFrom() const override;
 
   protected:
+    void DoInitialize() override;
     void DoDispose() override;
 
   private:

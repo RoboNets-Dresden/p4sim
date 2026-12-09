@@ -36,6 +36,19 @@ NetDeviceContainer hostDevs = eth.Install(sw, terminals);
 // hostDevs.Get(i) is the device of terminals.Get(i)
 ```
 
+### Parallel simulators
+
+A parallel simulator (ns-3's MPI simulators, or the multithreaded simulator of
+[Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3)) runs the nodes of
+each system (`Node::GetSystemId()`) on its own and keeps the systems in step only
+through the delay of the point-to-point links between them. It does not know a
+`SwitchedEthernetChannel`: a switched-Ethernet link between nodes of two systems
+stops the simulation when its devices are initialized, instead of delivering
+frames into the past of their receiver. Unison's automatic partition
+(`MtpInterface::Enable()`) puts the ends of switched-Ethernet links into
+different systems; connect the parts of a parallel simulation with P4
+point-to-point links (`P4PointToPointHelper`) instead.
+
 ## Pipeline and queues of the switch
 
 On v1model and PSA, a frame that arrives on a port enters the input buffer of

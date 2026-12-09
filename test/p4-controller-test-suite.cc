@@ -95,7 +95,7 @@ RunCli(const std::string& cli, int thriftPort, const std::vector<std::string>& c
  * Deletes mirroring session \p session through the "psa_switch" Thrift service,
  * then gets and deletes it again; returns one line per call. It uses a Thrift
  * client of its own, because psa_switch_CLI's mirroring_delete calls an RPC that
- * the service does not have (BMv2 1.15.8). The client finds the Thrift modules as
+ * the service does not have (BMv2 1.15.9). The client finds the Thrift modules as
  * psa_switch_CLI does, in the folder that the CLI adds to sys.path, so BMv2's Python
  * environment does not have to be active.
  */

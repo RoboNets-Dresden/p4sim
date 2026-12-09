@@ -1,7 +1,7 @@
 # The externs of PSA and PNA programs
 
-The PSA externs of BMv2 1.15.8, from
-[targets/psa_switch/externs](https://github.com/p4lang/behavioral-model/tree/1.15.8/targets/psa_switch/externs),
+The PSA externs of BMv2 1.15.9, from
+[targets/psa_switch/externs](https://github.com/p4lang/behavioral-model/tree/1.15.9/targets/psa_switch/externs),
 under the Apache License 2.0 with the notices of their authors:
 
 | Extern | Files |
@@ -25,7 +25,7 @@ The examples `p4-psa-meter` (`Meter`, `Counter`) and `p4-psa-ecmp` (`Hash`,
 differ only in their names and copyright lines, and registers them under the
 same P4 names. So one set serves both; two sets in one program would collide.
 
-**Changes in P4sim**, everything else is as in BMv2 1.15.8:
+**Changes in P4sim**, everything else is as in BMv2 1.15.9:
 - `psa_meter.cpp` measures simulation time instead of the wall clock (`init()`
   and `execute()`), so that a meter's rates refer to the simulated traffic.
 - `psa_random.cpp` draws from the random number engine of its switch

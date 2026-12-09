@@ -9,7 +9,7 @@
 
 // P4sim: changed to measure simulation time instead of wall-clock time (see
 // init() and execute()), and to check the index in every build; otherwise as
-// in BMv2 1.15.8.
+// in BMv2 1.15.9.
 
 // P4sim: first, as BMv2's logger.h brings syslog.h's LOG_* macros, which
 // clash with ns-3's log.h

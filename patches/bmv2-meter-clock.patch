@@ -3,7 +3,7 @@ are executed without a time point, and a new meter counts time from the wall
 clock. P4sim's own meters (execute_meter() of v1model, the Meter extern of PSA
 and PNA) pass the simulation time, but a direct meter (v1model direct_meter) is
 executed inside BMv2's match table, so its colours depended on how fast the
-simulation ran. This change for BMv2 1.15.8 (include/bm/bm_sim/meters.h,
+simulation ran. This change for BMv2 1.15.9 (include/bm/bm_sim/meters.h,
 src/bm_sim/meters.cpp) adds Meter::set_time_source(), one time source for all
 the meters of the process, and Meter::current_time(), which reads it. P4sim
 sets the simulation time as the source before it loads a program. Without a

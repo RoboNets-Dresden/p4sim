@@ -23,7 +23,7 @@
         ["csum", 16, false],
         ["rnd", 16, false],
         ["rnd_ok", 8, false],
-        ["pad", 8, false]
+        ["h0", 8, false]
       ]
     },
     {
@@ -99,7 +99,6 @@
       "name" : "scalars_t",
       "id" : 9,
       "fields" : [
-        ["tmp", 16, false],
         ["tmp_0", 16, false],
         ["tmp_1", 16, false],
         ["tmp_2", 16, false],
@@ -107,7 +106,13 @@
         ["tmp_4", 16, false],
         ["tmp_5", 16, false],
         ["tmp_6", 16, false],
+        ["tmp_7", 16, false],
+        ["tmp_8", 16, false],
+        ["tmp_9", 16, false],
+        ["tmp_10", 16, false],
+        ["tmp_11", 16, false],
         ["color_0", 32, false],
+        ["tmp", 16, false],
         ["psa_ingress_output_metadata_t.class_of_service", 8, false],
         ["psa_ingress_output_metadata_t.clone", 1, false],
         ["psa_ingress_output_metadata_t.clone_session_id", 16, false],
@@ -304,7 +309,7 @@
                   ],
                   "source_info" : {
                     "filename" : "externs_psa.p4",
-                    "line" : 61,
+                    "line" : 63,
                     "column" : 8,
                     "source_fragment" : "checksum.clear()"
                   }
@@ -316,7 +321,7 @@
               "parameters" : [
                 {
                   "type" : "field",
-                  "value" : ["scalars", "tmp"]
+                  "value" : ["scalars", "tmp_0"]
                 },
                 {
                   "type" : "field",
@@ -329,7 +334,7 @@
               "parameters" : [
                 {
                   "type" : "field",
-                  "value" : ["scalars", "tmp_0"]
+                  "value" : ["scalars", "tmp_1"]
                 },
                 {
                   "type" : "field",
@@ -342,7 +347,7 @@
               "parameters" : [
                 {
                   "type" : "field",
-                  "value" : ["scalars", "tmp_1"]
+                  "value" : ["scalars", "tmp_2"]
                 },
                 {
                   "type" : "field",
@@ -355,7 +360,7 @@
               "parameters" : [
                 {
                   "type" : "field",
-                  "value" : ["scalars", "tmp_2"]
+                  "value" : ["scalars", "tmp_3"]
                 },
                 {
                   "type" : "field",
@@ -378,10 +383,6 @@
                       "value" : [
                         {
                           "type" : "field",
-                          "value" : ["scalars", "tmp"]
-                        },
-                        {
-                          "type" : "field",
                           "value" : ["scalars", "tmp_0"]
                         },
                         {
@@ -391,13 +392,17 @@
                         {
                           "type" : "field",
                           "value" : ["scalars", "tmp_2"]
+                        },
+                        {
+                          "type" : "field",
+                          "value" : ["scalars", "tmp_3"]
                         }
                       ]
                     }
                   ],
                   "source_info" : {
                     "filename" : "externs_psa.p4",
-                    "line" : 62,
+                    "line" : 64,
                     "column" : 8,
                     "source_fragment" : "checksum.add({hdr.ext.a, hdr.ext.b, hdr.ext.c, hdr.ext.d})"
                   }
@@ -421,7 +426,7 @@
                   ],
                   "source_info" : {
                     "filename" : "externs_psa.p4",
-                    "line" : 63,
+                    "line" : 65,
                     "column" : 20,
                     "source_fragment" : "checksum.get()"
                   }
@@ -471,7 +476,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 102,
+        "line" : 106,
         "column" : 8,
         "source_fragment" : "IngressDeparserImpl"
       },
@@ -483,7 +488,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 127,
+        "line" : 131,
         "column" : 8,
         "source_fragment" : "EgressDeparserImpl"
       },
@@ -498,7 +503,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 71,
+        "line" : 73,
         "column" : 59,
         "source_fragment" : "frames"
       },
@@ -621,7 +626,7 @@
       ]
     },
     {
-      "name" : "externs_psa84",
+      "name" : "externs_psa86",
       "id" : 2,
       "runtime_data" : [],
       "primitives" : [
@@ -639,7 +644,7 @@
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 84,
+            "line" : 86,
             "column" : 12,
             "source_fragment" : "hdr.ext.color = 1"
           }
@@ -647,7 +652,7 @@
       ]
     },
     {
-      "name" : "externs_psa86",
+      "name" : "externs_psa88",
       "id" : 3,
       "runtime_data" : [],
       "primitives" : [
@@ -665,7 +670,7 @@
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 86,
+            "line" : 88,
             "column" : 12,
             "source_fragment" : "hdr.ext.color = 2"
           }
@@ -673,7 +678,7 @@
       ]
     },
     {
-      "name" : "externs_psa88",
+      "name" : "externs_psa90",
       "id" : 4,
       "runtime_data" : [],
       "primitives" : [
@@ -691,7 +696,7 @@
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 88,
+            "line" : 90,
             "column" : 12,
             "source_fragment" : "hdr.ext.color = 0"
           }
@@ -699,7 +704,7 @@
       ]
     },
     {
-      "name" : "externs_psa81",
+      "name" : "externs_psa83",
       "id" : 5,
       "runtime_data" : [],
       "primitives" : [
@@ -717,7 +722,7 @@
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 81,
+            "line" : 83,
             "column" : 8,
             "source_fragment" : "frames.count(hdr.ext.idx)"
           }
@@ -740,7 +745,7 @@
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 82,
+            "line" : 84,
             "column" : 33,
             "source_fragment" : "meter.execute(hdr.ext.idx)"
           }
@@ -748,7 +753,7 @@
       ]
     },
     {
-      "name" : "externs_psa94",
+      "name" : "externs_psa98",
       "id" : 6,
       "runtime_data" : [],
       "primitives" : [
@@ -766,7 +771,7 @@
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 94,
+            "line" : 98,
             "column" : 12,
             "source_fragment" : "hdr.ext.rnd_ok = 1"
           }
@@ -774,7 +779,7 @@
       ]
     },
     {
-      "name" : "externs_psa96",
+      "name" : "externs_psa100",
       "id" : 7,
       "runtime_data" : [],
       "primitives" : [
@@ -792,7 +797,7 @@
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 96,
+            "line" : 100,
             "column" : 12,
             "source_fragment" : "hdr.ext.rnd_ok = 0"
           }
@@ -800,29 +805,10 @@
       ]
     },
     {
-      "name" : "externs_psa90",
+      "name" : "externs_psa92",
       "id" : 8,
       "runtime_data" : [],
       "primitives" : [
-        {
-          "op" : "assign",
-          "parameters" : [
-            {
-              "type" : "field",
-              "value" : ["scalars", "tmp_3"]
-            },
-            {
-              "type" : "field",
-              "value" : ["ext", "a"]
-            }
-          ],
-          "source_info" : {
-            "filename" : "externs_psa.p4",
-            "line" : 90,
-            "column" : 38,
-            "source_fragment" : "hdr.ext.a"
-          }
-        },
         {
           "op" : "assign",
           "parameters" : [
@@ -832,14 +818,14 @@
             },
             {
               "type" : "field",
-              "value" : ["ext", "b"]
+              "value" : ["ext", "a"]
             }
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 90,
-            "column" : 49,
-            "source_fragment" : "hdr.ext.b"
+            "line" : 92,
+            "column" : 38,
+            "source_fragment" : "hdr.ext.a"
           }
         },
         {
@@ -851,14 +837,14 @@
             },
             {
               "type" : "field",
-              "value" : ["ext", "c"]
+              "value" : ["ext", "b"]
             }
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 90,
-            "column" : 60,
-            "source_fragment" : "hdr.ext.c"
+            "line" : 92,
+            "column" : 49,
+            "source_fragment" : "hdr.ext.b"
           }
         },
         {
@@ -870,12 +856,31 @@
             },
             {
               "type" : "field",
+              "value" : ["ext", "c"]
+            }
+          ],
+          "source_info" : {
+            "filename" : "externs_psa.p4",
+            "line" : 92,
+            "column" : 60,
+            "source_fragment" : "hdr.ext.c"
+          }
+        },
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "tmp_7"]
+            },
+            {
+              "type" : "field",
               "value" : ["ext", "d"]
             }
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 90,
+            "line" : 92,
             "column" : 71,
             "source_fragment" : "hdr.ext.d"
           }
@@ -896,10 +901,6 @@
               "value" : [
                 {
                   "type" : "field",
-                  "value" : ["scalars", "tmp_3"]
-                },
-                {
-                  "type" : "field",
                   "value" : ["scalars", "tmp_4"]
                 },
                 {
@@ -909,15 +910,185 @@
                 {
                   "type" : "field",
                   "value" : ["scalars", "tmp_6"]
+                },
+                {
+                  "type" : "field",
+                  "value" : ["scalars", "tmp_7"]
                 }
               ]
             }
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 90,
+            "line" : 92,
             "column" : 22,
             "source_fragment" : "crc16.get_hash({hdr.ext.a, hdr.ext.b, hdr.ext.c, hdr.ext.d})"
+          }
+        },
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "tmp_8"]
+            },
+            {
+              "type" : "field",
+              "value" : ["ext", "a"]
+            }
+          ],
+          "source_info" : {
+            "filename" : "externs_psa.p4",
+            "line" : 93,
+            "column" : 52,
+            "source_fragment" : "hdr.ext.a"
+          }
+        },
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "tmp_9"]
+            },
+            {
+              "type" : "field",
+              "value" : ["ext", "b"]
+            }
+          ],
+          "source_info" : {
+            "filename" : "externs_psa.p4",
+            "line" : 93,
+            "column" : 63,
+            "source_fragment" : "hdr.ext.b"
+          }
+        },
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "tmp_10"]
+            },
+            {
+              "type" : "field",
+              "value" : ["ext", "c"]
+            }
+          ],
+          "source_info" : {
+            "filename" : "externs_psa.p4",
+            "line" : 93,
+            "column" : 74,
+            "source_fragment" : "hdr.ext.c"
+          }
+        },
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "tmp_11"]
+            },
+            {
+              "type" : "field",
+              "value" : ["ext", "d"]
+            }
+          ],
+          "source_info" : {
+            "filename" : "externs_psa.p4",
+            "line" : 93,
+            "column" : 85,
+            "source_fragment" : "hdr.ext.d"
+          }
+        },
+        {
+          "op" : "_Hash_get_hash_mod",
+          "parameters" : [
+            {
+              "type" : "extern",
+              "value" : "IngressImpl.crc16"
+            },
+            {
+              "type" : "field",
+              "value" : ["scalars", "tmp"]
+            },
+            {
+              "type" : "hexstr",
+              "value" : "0x0007"
+            },
+            {
+              "type" : "field_list",
+              "value" : [
+                {
+                  "type" : "field",
+                  "value" : ["scalars", "tmp_8"]
+                },
+                {
+                  "type" : "field",
+                  "value" : ["scalars", "tmp_9"]
+                },
+                {
+                  "type" : "field",
+                  "value" : ["scalars", "tmp_10"]
+                },
+                {
+                  "type" : "field",
+                  "value" : ["scalars", "tmp_11"]
+                }
+              ]
+            },
+            {
+              "type" : "hexstr",
+              "value" : "0x0000"
+            }
+          ],
+          "source_info" : {
+            "filename" : "externs_psa.p4",
+            "line" : 93,
+            "column" : 30,
+            "source_fragment" : "crc16.get_hash(16w7, {hdr.ext.a, hdr.ext.b, hdr.ext.c, hdr.ext.d}, ..."
+          }
+        },
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["ext", "h0"]
+            },
+            {
+              "type" : "expression",
+              "value" : {
+                "type" : "expression",
+                "value" : {
+                  "op" : "&",
+                  "left" : {
+                    "type" : "expression",
+                    "value" : {
+                      "op" : "&",
+                      "left" : {
+                        "type" : "field",
+                        "value" : ["scalars", "tmp"]
+                      },
+                      "right" : {
+                        "type" : "hexstr",
+                        "value" : "0x00ff"
+                      }
+                    }
+                  },
+                  "right" : {
+                    "type" : "hexstr",
+                    "value" : "0xff"
+                  }
+                }
+              }
+            }
+          ],
+          "source_info" : {
+            "filename" : "externs_psa.p4",
+            "line" : 93,
+            "column" : 8,
+            "source_fragment" : "hdr.ext.h0 = (bit<8>) crc16.get_hash(16w7, {hdr.ext.a, hdr.ext.b, hdr.ext.c, hdr.ext.d}, ..."
           }
         },
         {
@@ -934,7 +1105,7 @@
           ],
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 91,
+            "line" : 95,
             "column" : 8,
             "source_fragment" : "hdr.ext.csum = meta.csum"
           }
@@ -971,18 +1142,18 @@
       "id" : 0,
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 68,
+        "line" : 70,
         "column" : 8,
         "source_fragment" : "IngressImpl"
       },
       "init_table" : "node_2",
       "tables" : [
         {
-          "name" : "tbl_externs_psa81",
+          "name" : "tbl_externs_psa83",
           "id" : 0,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 81,
+            "line" : 83,
             "column" : 8,
             "source_fragment" : "frames.count(hdr.ext.idx); ..."
           },
@@ -994,10 +1165,10 @@
           "support_timeout" : false,
           "direct_meters" : null,
           "action_ids" : [5],
-          "actions" : ["externs_psa81"],
+          "actions" : ["externs_psa83"],
           "base_default_next" : "node_4",
           "next_tables" : {
-            "externs_psa81" : "node_4"
+            "externs_psa83" : "node_4"
           },
           "default_entry" : {
             "action_id" : 5,
@@ -1007,37 +1178,8 @@
           }
         },
         {
-          "name" : "tbl_externs_psa84",
-          "id" : 1,
-          "source_info" : {
-            "filename" : "externs_psa.p4",
-            "line" : 84,
-            "column" : 26,
-            "source_fragment" : "="
-          },
-          "key" : [],
-          "match_type" : "exact",
-          "type" : "simple",
-          "max_size" : 1024,
-          "with_counters" : false,
-          "support_timeout" : false,
-          "direct_meters" : null,
-          "action_ids" : [2],
-          "actions" : ["externs_psa84"],
-          "base_default_next" : "tbl_externs_psa90",
-          "next_tables" : {
-            "externs_psa84" : "tbl_externs_psa90"
-          },
-          "default_entry" : {
-            "action_id" : 2,
-            "action_const" : true,
-            "action_data" : [],
-            "action_entry_const" : true
-          }
-        },
-        {
           "name" : "tbl_externs_psa86",
-          "id" : 2,
+          "id" : 1,
           "source_info" : {
             "filename" : "externs_psa.p4",
             "line" : 86,
@@ -1051,14 +1193,14 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [3],
+          "action_ids" : [2],
           "actions" : ["externs_psa86"],
-          "base_default_next" : "tbl_externs_psa90",
+          "base_default_next" : "tbl_externs_psa92",
           "next_tables" : {
-            "externs_psa86" : "tbl_externs_psa90"
+            "externs_psa86" : "tbl_externs_psa92"
           },
           "default_entry" : {
-            "action_id" : 3,
+            "action_id" : 2,
             "action_const" : true,
             "action_data" : [],
             "action_entry_const" : true
@@ -1066,7 +1208,7 @@
         },
         {
           "name" : "tbl_externs_psa88",
-          "id" : 3,
+          "id" : 2,
           "source_info" : {
             "filename" : "externs_psa.p4",
             "line" : 88,
@@ -1080,11 +1222,40 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [4],
+          "action_ids" : [3],
           "actions" : ["externs_psa88"],
-          "base_default_next" : "tbl_externs_psa90",
+          "base_default_next" : "tbl_externs_psa92",
           "next_tables" : {
-            "externs_psa88" : "tbl_externs_psa90"
+            "externs_psa88" : "tbl_externs_psa92"
+          },
+          "default_entry" : {
+            "action_id" : 3,
+            "action_const" : true,
+            "action_data" : [],
+            "action_entry_const" : true
+          }
+        },
+        {
+          "name" : "tbl_externs_psa90",
+          "id" : 3,
+          "source_info" : {
+            "filename" : "externs_psa.p4",
+            "line" : 90,
+            "column" : 26,
+            "source_fragment" : "="
+          },
+          "key" : [],
+          "match_type" : "exact",
+          "type" : "simple",
+          "max_size" : 1024,
+          "with_counters" : false,
+          "support_timeout" : false,
+          "direct_meters" : null,
+          "action_ids" : [4],
+          "actions" : ["externs_psa90"],
+          "base_default_next" : "tbl_externs_psa92",
+          "next_tables" : {
+            "externs_psa90" : "tbl_externs_psa92"
           },
           "default_entry" : {
             "action_id" : 4,
@@ -1094,11 +1265,11 @@
           }
         },
         {
-          "name" : "tbl_externs_psa90",
+          "name" : "tbl_externs_psa92",
           "id" : 4,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 90,
+            "line" : 92,
             "column" : 20,
             "source_fragment" : "= crc16.get_hash({hdr.ext.a, hdr.ext.b, hdr.ext.c, hdr.ext.d}); ..."
           },
@@ -1110,10 +1281,10 @@
           "support_timeout" : false,
           "direct_meters" : null,
           "action_ids" : [8],
-          "actions" : ["externs_psa90"],
+          "actions" : ["externs_psa92"],
           "base_default_next" : "node_10",
           "next_tables" : {
-            "externs_psa90" : "node_10"
+            "externs_psa92" : "node_10"
           },
           "default_entry" : {
             "action_id" : 8,
@@ -1123,11 +1294,11 @@
           }
         },
         {
-          "name" : "tbl_externs_psa94",
+          "name" : "tbl_externs_psa98",
           "id" : 5,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 94,
+            "line" : 98,
             "column" : 27,
             "source_fragment" : "="
           },
@@ -1139,10 +1310,10 @@
           "support_timeout" : false,
           "direct_meters" : null,
           "action_ids" : [6],
-          "actions" : ["externs_psa94"],
+          "actions" : ["externs_psa98"],
           "base_default_next" : "tbl_send_to_port",
           "next_tables" : {
-            "externs_psa94" : "tbl_send_to_port"
+            "externs_psa98" : "tbl_send_to_port"
           },
           "default_entry" : {
             "action_id" : 6,
@@ -1152,11 +1323,11 @@
           }
         },
         {
-          "name" : "tbl_externs_psa96",
+          "name" : "tbl_externs_psa100",
           "id" : 6,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 96,
+            "line" : 100,
             "column" : 27,
             "source_fragment" : "="
           },
@@ -1168,10 +1339,10 @@
           "support_timeout" : false,
           "direct_meters" : null,
           "action_ids" : [7],
-          "actions" : ["externs_psa96"],
+          "actions" : ["externs_psa100"],
           "base_default_next" : "tbl_send_to_port",
           "next_tables" : {
-            "externs_psa96" : "tbl_send_to_port"
+            "externs_psa100" : "tbl_send_to_port"
           },
           "default_entry" : {
             "action_id" : 7,
@@ -1185,7 +1356,7 @@
           "id" : 7,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 98,
+            "line" : 102,
             "column" : 8,
             "source_fragment" : "send_to_port(ostd, (PortId_t) 32w1)"
           },
@@ -1214,7 +1385,7 @@
           "id" : 8,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 78,
+            "line" : 80,
             "column" : 12,
             "source_fragment" : "ingress_drop(ostd)"
           },
@@ -1246,7 +1417,7 @@
           "id" : 0,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 77,
+            "line" : 79,
             "column" : 13,
             "source_fragment" : "hdr.ext.isValid()"
           },
@@ -1261,7 +1432,7 @@
               }
             }
           },
-          "true_next" : "tbl_externs_psa81",
+          "true_next" : "tbl_externs_psa83",
           "false_next" : "tbl_ingress_drop"
         },
         {
@@ -1269,7 +1440,7 @@
           "id" : 1,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 83,
+            "line" : 85,
             "column" : 12,
             "source_fragment" : "color == PSA_MeterColor_t.GREEN"
           },
@@ -1287,7 +1458,7 @@
               }
             }
           },
-          "true_next" : "tbl_externs_psa84",
+          "true_next" : "tbl_externs_psa86",
           "false_next" : "node_6"
         },
         {
@@ -1295,7 +1466,7 @@
           "id" : 2,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 85,
+            "line" : 87,
             "column" : 19,
             "source_fragment" : "color == PSA_MeterColor_t.YELLOW"
           },
@@ -1313,15 +1484,15 @@
               }
             }
           },
-          "true_next" : "tbl_externs_psa86",
-          "false_next" : "tbl_externs_psa88"
+          "true_next" : "tbl_externs_psa88",
+          "false_next" : "tbl_externs_psa90"
         },
         {
           "name" : "node_10",
           "id" : 3,
           "source_info" : {
             "filename" : "externs_psa.p4",
-            "line" : 93,
+            "line" : 97,
             "column" : 12,
             "source_fragment" : "hdr.ext.rnd >= 100 && hdr.ext.rnd <= 200"
           },
@@ -1359,8 +1530,8 @@
               }
             }
           },
-          "true_next" : "tbl_externs_psa94",
-          "false_next" : "tbl_externs_psa96"
+          "true_next" : "tbl_externs_psa98",
+          "false_next" : "tbl_externs_psa100"
         }
       ]
     },
@@ -1369,7 +1540,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 121,
+        "line" : 125,
         "column" : 8,
         "source_fragment" : "EgressImpl"
       },
@@ -1388,7 +1559,7 @@
       "type" : "InternetChecksum",
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 50,
+        "line" : 52,
         "column" : 23,
         "source_fragment" : "checksum"
       }
@@ -1399,7 +1570,7 @@
       "type" : "Counter",
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 71,
+        "line" : 73,
         "column" : 59,
         "source_fragment" : "frames"
       },
@@ -1422,7 +1593,7 @@
       "type" : "Meter",
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 72,
+        "line" : 74,
         "column" : 46,
         "source_fragment" : "meter"
       },
@@ -1455,7 +1626,7 @@
       "type" : "Hash",
       "source_info" : {
         "filename" : "externs_psa.p4",
-        "line" : 73,
+        "line" : 75,
         "column" : 45,
         "source_fragment" : "crc16"
       },

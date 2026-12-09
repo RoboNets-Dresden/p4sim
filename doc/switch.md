@@ -99,7 +99,7 @@ The flow-table file (`FlowTablePath`) holds commands of `simple_switch_CLI`
 (v1model and the pipeline core), `psa_switch_CLI` (PSA) or `bm_CLI` (PNA). On
 v1model, PSA and the pipeline core, besides the table commands, it can use
 `mirroring_add` and `mirroring_add_mc`, on v1model and PSA `set_queue_depth` and
-`set_queue_rate`, and on v1model and the pipeline core `mirroring_delete`: BMv2 1.15.8's `psa_switch_CLI` stops at `mirroring_delete`, as
+`set_queue_rate`, and on v1model and the pipeline core `mirroring_delete`: BMv2 1.15.9's `psa_switch_CLI` stops at `mirroring_delete`, as
 at any failed mirroring command, and skips the rest of the file. P4sim prints the
 commands that fail, with the file and the line; a flow-table file that cannot be
 opened ends the simulation. Empty lines and lines that start with `#` are skipped.
@@ -137,7 +137,7 @@ packet replication engine (`mc_mgrp_create`, `mc_mgrp_destroy`,
 `mc_node_create`, `mc_node_update`, `mc_node_associate`, `mc_node_dissociate`,
 `mc_node_destroy`, `mc_set_lag_membership`), and the mirroring and queue
 commands above. One deviation: for a parser value set whose width is not 8n+1
-bits, BMv2 1.15.8's CLI sends the value of `pvs_add` and `pvs_remove` with a
+bits, BMv2 1.15.9's CLI sends the value of `pvs_add` and `pvs_remove` with a
 byte too many (Python 3 divides `(bitwidth + 7) / 8` as floats) and BMv2 stops
 on an assertion; the loader sends the bytes that BMv2 expects (a file that runs
 in the CLI as a whole, see below, still meets the bug, which stops the

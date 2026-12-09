@@ -7,11 +7,11 @@
 /*
  * P4sim: BMv2's EventObserverIface and EventObserverRegistry.
  *
- * BMv2 1.15.8 declares them in include/bm/bm_sim/event_observer.h, which its
+ * BMv2 1.15.9 declares them in include/bm/bm_sim/event_observer.h, which its
  * event_logger.h includes, but it does not install that header (it is missing
  * from include/Makefile.am). If the BMv2 in use installs it, it is used.
- * Otherwise P4sim uses the copy below, from BMv2 1.15.8
- * (https://github.com/p4lang/behavioral-model, tag 1.15.8), changed only in its
+ * Otherwise P4sim uses the copy below, from BMv2 1.15.9
+ * (https://github.com/p4lang/behavioral-model, tag 1.15.9), changed only in its
  * includes (<bm/bm_sim/...> instead of "...", and without device_id.h and
  * transport.h, which it does not use) and without the BMELOG macro.
  *

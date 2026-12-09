@@ -35,7 +35,7 @@ class P4SwitchCore;
  * @brief Runs the commands of a flow-table file (the FlowTablePath attribute)
  * in the process, as the runtime CLI of the switch would.
  *
- * The runtime CLIs of BMv2 1.15.8 (simple_switch_CLI for v1model and the
+ * The runtime CLIs of BMv2 1.15.9 (simple_switch_CLI for v1model and the
  * pipeline core, psa_switch_CLI for PSA, bm_CLI for PNA) are Python programs
  * that talk to the switch over Thrift. The loader reads the commands the same
  * way: the names of tables, actions, meters, counters and registers, also
@@ -66,7 +66,7 @@ class P4SwitchCore;
  *   counter_write, counter_reset, register_write, register_reset;
  * - parser value sets: pvs_add, pvs_remove, pvs_clear; custom CRCs:
  *   set_crc16_parameters, set_crc32_parameters; reset_state. pvs_add and
- *   pvs_remove send the value in the bytes that BMv2 expects: BMv2 1.15.8's
+ *   pvs_remove send the value in the bytes that BMv2 expects: BMv2 1.15.9's
  *   CLI sends a byte more unless the width is 8n+1 (Python 3 divides
  *   (bitwidth + 7) / 8 as floats), and BMv2 stops on an assertion (a file
  *   that the CLI runs as a whole still meets the bug);

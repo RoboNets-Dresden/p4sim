@@ -57,7 +57,7 @@ Our implementation builds upon the P4-driven Network Simulator Module described 
 
 ## Installation & Setup
 
-P4sim is an ns-3 module: it lives in `contrib/p4sim` of an ns-3 tree and needs BMv2 and the P4 compiler p4c. It builds with ns-3.39 to ns-3.49 and is tested with ns-3.39 and ns-3.49 and BMv2 1.15.8. There are four ways to set it up:
+P4sim is an ns-3 module: it lives in `contrib/p4sim` of an ns-3 tree and needs BMv2 and the P4 compiler p4c. It builds with ns-3.39 to ns-3.49 and is tested with ns-3.39 and ns-3.49 and BMv2 1.15.9. There are four ways to set it up:
 
 | Way | Time | Where |
 |---|---|---|
@@ -78,7 +78,7 @@ git clone https://github.com/RoboNets-Dresden/p4sim.git ns3.39/contrib/p4sim
 ns3.39/contrib/p4sim/install.sh
 ```
 
-[`install.sh`](install.sh) asks for your sudo password, installs the Ubuntu packages and p4c (prebuilt, from the p4lang repository), builds BMv2 1.15.8 into `/usr/local`, and builds and tests ns-3 with P4sim. It ends with the number of passed test suites and examples. For ns-3.49, replace `ns-3.39` and `ns3.39` by `ns-3.49` and `ns3.49`. [doc/installation.md](doc/installation.md#quick-installation) explains what it changes, its settings and how to rerun single steps.
+[`install.sh`](install.sh) asks for your sudo password, installs the Ubuntu packages and p4c (prebuilt, from the p4lang repository), builds BMv2 1.15.9 into `/usr/local`, and builds and tests ns-3 with P4sim. It ends with the number of passed test suites and examples. For ns-3.49, replace `ns-3.39` and `ns3.39` by `ns-3.49` and `ns3.49`. [doc/installation.md](doc/installation.md#quick-installation) explains what it changes, its settings and how to rerun single steps.
 
 ### Docker
 
@@ -257,7 +257,7 @@ P4sim is licensed under the [Apache License 2.0](LICENSE). The header of each fi
   - `p4-core-pipeline`;
   - files with code by Vineet Goel: `eth-net-device`, `p4-switch-net-device`, `p4-traffic-manager`; the tests `channel-state-test-suite.cc`, `p4-controller-test-suite.cc` and `p4-traffic-manager-test-suite.cc`; the examples `p4-basic-controller`, `p4-controller-action-profile`, `p4-source-routing` and `p4-voq-fabric-*`.
 - **Apache 2.0 with the notices of BMv2's authors**: the parts taken from BMv2 (`p4-core-v1model`, `p4-core-psa`, `p4-nic-pna`, `p4-queue`, `primitives-v1model.h`, `primitives-pna.h`, `register-access-v1model.h`, `utils/psa_externs`, `patches/config.h`, `patches/bmv2-log-level-check.patch`, `patches/bmv2-meter-clock.patch`, `patches/bmv2-field-fast-path.patch`).
-- **Apache-2.0, from BMv2**: `utils/bm-event-observer.h`, a copy of BMv2's `event_observer.h` (Copyright 2026 Yuao Ma), which BMv2 1.15.8 does not install.
+- **Apache-2.0, from BMv2**: `utils/bm-event-observer.h`, a copy of BMv2's `event_observer.h` (Copyright 2026 Yuao Ma), which BMv2 1.15.9 does not install.
 - **MIT**: `patches/bmv2-spdlog-cxx20.patch`, a change to spdlog (Copyright (c) 2014 Gabi Melman) as bundled with BMv2.
 - Code taken from [P4Simulator](https://github.com/kphf1995cm/P4Simulator) (Apache 2.0) says so in its header.
 

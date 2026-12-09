@@ -46,13 +46,19 @@
 #include "ns3/p4-flow-table-loader.h"
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/p4sim-ns3-compat.h"
+#include "ns3/register-access-v1model.h"
 #include "ns3/switched-ethernet-channel.h"
 #include "ns3/test.h"
 
 #include <algorithm>
+#include <bm/bm_sim/actions.h>
+#include <bm/bm_sim/packet.h>
+#include <bm/bm_sim/phv.h>
+#include <bm/bm_sim/phv_source.h>
 #include <fstream>
 #include <functional>
 #include <iomanip>
+#include <memory>
 #include <pthread.h>
 #include <sstream>
 #include <tuple>
@@ -975,6 +981,83 @@ class DirectMeterWarningTestCase : public TestCase
     }
 };
 
+/**
+ * remove_header (setInvalid() of a header), which v1model, PSA and PNA share, on
+ * a member of a header union, as BMv2 1.15.9 tests it in simple_switch
+ * (RemoveInvalidMember): the packet length (packet register 0) loses the bytes
+ * of the member that BMv2 invalidates, once. Since BMv2 1.15.9, any member
+ * invalidates the whole union; before, only the valid member does, and removing
+ * another member changes nothing. The test finds out which BMv2 it runs with.
+ */
+class RemoveHeaderUnionTestCase : public TestCase
+{
+  public:
+    RemoveHeaderUnionTestCase()
+        : TestCase("remove_header on a member of a header union: the packet length loses the "
+                   "bytes of the member that BMv2 invalidates, once")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        bm::HeaderType shortType("short_t", 0);
+        bm::HeaderType longType("long_t", 1);
+        shortType.push_back_field("f", 8);
+        longType.push_back_field("f", 32);
+        bm::PHVFactory factory;
+        factory.push_back_header("short", 0, shortType);
+        factory.push_back_header("long", 1, longType);
+        factory.push_back_header_union("u", 0, {0, 1});
+        // The PHV source must outlive the packet
+        std::unique_ptr<bm::PHVSourceIface> source = bm::PHVSourceIface::make_phv_source();
+        source->set_phv_factory(0, &factory);
+        bm::Packet packet = bm::Packet::make_new(source.get());
+        bm::HeaderUnion& headerUnion = packet.get_phv()->get_header_union(0);
+        std::unique_ptr<bm::ActionPrimitive_> primitive =
+            bm::ActionOpcodesMap::get_instance()->get_primitive("remove_header");
+        NS_TEST_ASSERT_MSG_EQ((primitive != nullptr), true, "remove_header is not registered");
+
+        // Whether this BMv2 invalidates the union when a member that is not valid
+        // is invalidated (BMv2 1.15.9 and later)
+        headerUnion.at(1).mark_valid();
+        headerUnion.at(0).mark_invalid();
+        const bool wholeUnion = !headerUnion.is_valid();
+        headerUnion.at(1).mark_invalid();
+
+        for (size_t active = 0; active < 2; active++)
+        {
+            for (size_t removed = 0; removed < 2; removed++)
+            {
+                headerUnion.at(active).mark_valid();
+                const uint64_t bytes = headerUnion.at(active).get_nbytes_packet();
+                packet.set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, 64);
+                bm::ActionFn action("remove", 0, 0);
+                action.push_back_primitive(primitive.get());
+                action.parameter_push_back_header(removed);
+                bm::ActionFnEntry entry(&action);
+                const bool invalidated = wholeUnion || removed == active;
+                const uint64_t length = invalidated ? 64 - bytes : 64;
+                // The second call removes a header that is not valid
+                for (int call = 1; call <= 2; call++)
+                {
+                    entry(&packet);
+                    const std::string what = "member " + std::to_string(active) +
+                                             " valid, member " + std::to_string(removed) +
+                                             " removed, call " + std::to_string(call);
+                    NS_TEST_EXPECT_MSG_EQ(headerUnion.is_valid(), !invalidated, what);
+                    NS_TEST_EXPECT_MSG_EQ(headerUnion.at(active).is_valid(), !invalidated, what);
+                    NS_TEST_EXPECT_MSG_EQ(
+                        packet.get_register(RegisterAccess::PACKET_LENGTH_REG_IDX),
+                        length,
+                        what);
+                }
+                headerUnion.at(active).mark_invalid();
+            }
+        }
+    }
+};
+
 /// Every architecture runs the same program, p4src/forward, with the same .stf
 /// files (the pipeline core runs forward_v1model); p4src/drop checks mark_to_drop()
 /// in the ingress and in the egress on v1model and the pipeline core, also with another drop
@@ -1149,7 +1232,7 @@ static class P4PacketTestSuite : public TestSuite
         AddTestCase((new StfTestCase("clone", "psa", P4SWITCH_ARCH_PSA, "clone_psa_port_mc.stf"))
                         ->WithSetup(AddPortAndGroupSession),
                     P4SIM_TEST_QUICK);
-        // The externs Counter, Meter, Hash, InternetChecksum and Random
+        // The externs Counter, Meter, Hash (also with max 0), InternetChecksum and Random
         AddTestCase(new StfTestCase("externs", "psa", P4SWITCH_ARCH_PSA, "psa.stf"),
                     P4SIM_TEST_QUICK);
         AddTestCase(new StfTestCase("externs", "pna", P4NIC_ARCH_PNA, "pna.stf"), P4SIM_TEST_QUICK);
@@ -1158,6 +1241,7 @@ static class P4PacketTestSuite : public TestSuite
             P4SIM_TEST_QUICK);
         AddTestCase(new StfTestCase("primitives", "v1model", P4SWITCH_ARCH_V1MODEL, "meter.stf"),
                     P4SIM_TEST_QUICK);
+        AddTestCase(new RemoveHeaderUnionTestCase(), P4SIM_TEST_QUICK);
         // A direct meter counts simulation time only with patches/bmv2-meter-clock.patch;
         // without it, the switch warns
         if (METER_CLOCK_PATCH)

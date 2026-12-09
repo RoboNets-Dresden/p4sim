@@ -6,7 +6,7 @@
  * Authors: Mingyu Ma <mingyu.ma@tu-dresden.de>
  */
 
-// The commands follow BMv2 1.15.8: runtime_CLI.py (table, multicast, meter,
+// The commands follow BMv2 1.15.9: runtime_CLI.py (table, multicast, meter,
 // counter and register commands), sswitch_CLI.py and pswitch_CLI.py (mirroring
 // and queues), and the Thrift handlers that run their calls
 // (src/bm_runtime/Standard_server.cpp, SimplePreLAG_server.cpp, and P4sim's
@@ -3068,7 +3068,7 @@ LineParser::ParseVset(Op op)
     }
     // int_to_bytes(input_, (bitwidth + 7) / 8): the value in (bitwidth + 7) / 8
     // bytes, zeros if it is below zero. Python 3 divides as floats there, so
-    // BMv2 1.15.8's CLI sends a byte more unless the width is 8n+1, and BMv2
+    // BMv2 1.15.9's CLI sends a byte more unless the width is 8n+1, and BMv2
     // stops on an assertion (ParseVSetCommon::add()); the loader sends the
     // bytes that BMv2 expects.
     const size_t n = v.negative ? 0 : v.magnitude.size();
@@ -3765,7 +3765,7 @@ P4FlowTableLoader::Apply(P4SwitchCore& core, const Report& report) const
             }
             catch (const std::exception& e)
             {
-                // BMv2 1.15.8 throws std::out_of_range for a node whose group
+                // BMv2 1.15.9 throws std::out_of_range for a node whose group
                 // mc_mgrp_destroy removed (the node stays associated with it),
                 // and changes nothing. The Thrift call then fails with this
                 // message, and the CLI ends here, as P4SwitchCore reports.

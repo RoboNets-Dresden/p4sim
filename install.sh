@@ -6,7 +6,7 @@
 #                    of BMv2 and P4sim
 #   p4c              the prebuilt package of p4lang (repository home:p4lang on
 #                    download.opensuse.org)
-#   BMv2 1.15.8      built from source and installed in /usr/local, where P4sim
+#   BMv2 1.15.9      built from source and installed in /usr/local, where P4sim
 #                    finds its headers and Thrift service libraries: shared
 #                    libraries and the targets simple_switch and psa_switch,
 #                    with patches/bmv2-log-level-check.patch (faster when the
@@ -43,7 +43,7 @@ set -euo pipefail
 JOBS=${JOBS:-$(nproc)}
 BMV2_REBUILD=${BMV2_REBUILD:-0}
 LOGDIR=${LOGDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/p4sim-install}
-BMV2_VERSION=1.15.8
+BMV2_VERSION=1.15.9
 # How BMv2 is built (log-level-check: patches/bmv2-log-level-check.patch,
 # meter-clock: patches/bmv2-meter-clock.patch, field-fast-path-2: the second
 # version of patches/bmv2-field-fast-path.patch); a change rebuilds a BMv2 that

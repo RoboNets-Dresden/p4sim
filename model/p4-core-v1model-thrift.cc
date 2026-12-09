@@ -18,7 +18,7 @@
 
 // The "simple_switch" Thrift service of BMv2's simple_switch, which
 // simple_switch_CLI uses for its own commands (mirroring_add, set_queue_depth,
-// get_time_elapsed, ...). The handler follows BMv2 1.15.8
+// get_time_elapsed, ...). The handler follows BMv2 1.15.9
 // (targets/simple_switch/thrift/src/SimpleSwitch_server.cpp), on the v1model
 // core and on the pipeline core, which has no egress queues.
 

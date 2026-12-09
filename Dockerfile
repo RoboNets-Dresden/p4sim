@@ -1,4 +1,4 @@
-# P4sim in a container: ns-3 with P4sim, BMv2 1.15.8, Thrift 0.16.0 and the
+# P4sim in a container: ns-3 with P4sim, BMv2 1.15.9, Thrift 0.16.0 and the
 # P4 compiler p4c 1.2.5.19 on Ubuntu 24.04, the versions P4sim is tested with.
 # NS3_VERSION selects the ns-3 release, ns-3.39 (default) to ns-3.49.
 #
@@ -15,7 +15,7 @@ FROM p4lang/p4c:${P4C_VERSION} AS p4c
 FROM ubuntu:24.04
 
 ARG THRIFT_VERSION=0.16.0
-ARG BMV2_VERSION=1.15.8
+ARG BMV2_VERSION=1.15.9
 # Parallel build jobs; empty means one per CPU
 ARG JOBS=
 

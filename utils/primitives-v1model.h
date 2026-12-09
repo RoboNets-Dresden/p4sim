@@ -32,6 +32,8 @@
 #include <bm/bm_sim/phv.h>
 #include <chrono>
 #include <random>
+#include <type_traits>
+#include <utility>
 
 // The BMv2 logger includes <syslog.h>, whose LOG_INFO and LOG_DEBUG macros would
 // break ns-3's NS_LOG_INFO and NS_LOG_DEBUG (as in p4-switch-core.cc)
@@ -289,17 +291,50 @@ class add_header_fast : public ActionPrimitive<Header&>
 
 REGISTER_PRIMITIVE(add_header_fast);
 
+// BMv2 1.15.9 (p4lang/behavioral-model#1478) links a header to its header union
+// (Header::get_union()), and invalidating any member of a union invalidates the
+// union, as the P4 spec says. Earlier versions have no get_union() and invalidate
+// only the member itself. remove_header follows the BMv2 that P4sim is built with.
+template <typename H, typename = void>
+struct HeaderKnowsUnion : std::false_type
+{
+};
+
+template <typename H>
+struct HeaderKnowsUnion<H, std::void_t<decltype(std::declval<const H&>().get_union())>>
+    : std::true_type
+{
+};
+
+/// The header whose bytes remove_header takes off the packet length: with BMv2
+/// 1.15.9 and later, the valid member of hdr's header union if hdr belongs to
+/// one; otherwise hdr if it is valid. nullptr if no header is removed.
+template <typename H>
+const H*
+HeaderToRemove(const H& hdr)
+{
+    if constexpr (HeaderKnowsUnion<H>::value)
+    {
+        if (const auto* headerUnion = hdr.get_union())
+        {
+            return headerUnion->get_valid_header();
+        }
+    }
+    return hdr.is_valid() ? &hdr : nullptr;
+}
+
 class remove_header : public ActionPrimitive<Header&>
 {
     void operator()(Header& hdr)
     {
-        if (hdr.is_valid())
+        if (const Header* removed = HeaderToRemove(hdr))
         {
             // updated the length packet register (register 0)
             auto& packet = get_packet();
-            packet.set_register(0, packet.get_register(0) - hdr.get_nbytes_packet());
-            hdr.mark_invalid();
+            packet.set_register(0, packet.get_register(0) - removed->get_nbytes_packet());
         }
+        // Before BMv2 1.15.9, this changes nothing on a header that is not valid
+        hdr.mark_invalid();
     }
 };
 
@@ -317,7 +352,7 @@ REGISTER_PRIMITIVE(copy_header);
 
 // The clone, resubmit and recirculate primitives store their arguments in packet
 // registers, which the core reads at the end of the ingress and the egress, as in
-// BMv2 1.15.8's simple_switch. (BMv2 versions before 1.14.0 used PHV fields such as
+// BMv2 1.15.9's simple_switch. (BMv2 versions before 1.14.0 used PHV fields such as
 // standard_metadata.clone_spec, which the JSON of current p4c versions does not
 // have.) A clone's mirror session ID is stored with a "valid" bit, so that session 0
 // can be used too.

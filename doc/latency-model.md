@@ -300,7 +300,7 @@ tofino-like profile is assembled from partial measurements.
 - **Cut-through** works with v1model, switched-Ethernet ports and no buffer
   only; cut-through with a queue has no data.
 - **BMv2 events**: Model A needs BMv2 built with its event logger (the
-  default). BMv2 1.15.8 does not install `bm/bm_sim/event_observer.h`; P4sim
+  default). BMv2 1.15.9 does not install `bm/bm_sim/event_observer.h`; P4sim
   carries a copy (`utils/bm-event-observer.h`).
 
 ## References

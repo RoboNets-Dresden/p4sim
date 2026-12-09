@@ -3,7 +3,7 @@ and BMLOG_TRACE_SI_PKT, which expand to them, evaluate their arguments before
 spdlog checks the log level: the packet ID as a string, table keys and entries
 as hex dumps, the source of actions and conditions. With the log off, the
 default of P4sim, every packet still pays for these strings
-(doc/performance.md). This change for BMv2 1.15.8 (include/bm/bm_sim/logger.h)
+(doc/performance.md). This change for BMv2 1.15.9 (include/bm/bm_sim/logger.h)
 checks the level first, with spdlog's should_log(), so that a message below the
 level costs a load and a compare; the messages that are logged do not change.
 The macros are compiled into BMv2's libraries: install.sh and the Dockerfile

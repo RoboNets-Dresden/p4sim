@@ -18,8 +18,8 @@
  *   and each node is a system of its own when every link is one; a link without
  *   a delay or below the minimum lookahead, a CSMA link and a switched-Ethernet
  *   link between the switches keep the network in one system.
- * - Partition() without Enable(), or a second time, ends the simulation with its
- *   message.
+ * - Partition() without Enable(), a second time, or in an event once
+ *   Simulator::Run() has started ends the simulation with its message.
  * - Each host sends a broadcast frame: with Unison and two threads, the hosts
  *   receive the same frames at the same times as with ns-3's default simulator.
  */
@@ -244,50 +244,94 @@ class P4MtpSystemsTestCase : public P4MtpTestCase
     std::vector<uint32_t> m_expected; ///< the system of each node
 };
 
+/// A wrong use of P4MtpHelper::Partition()
+enum class Misuse
+{
+    NO_ENABLE,  ///< without Enable()
+    TWICE,      ///< a second time
+    AT_START,   ///< in an event at 0 s, once Simulator::Run() has started
+    DURING_RUN, ///< in an event at 1 ms
+};
+
 /**
  * \ingroup p4sim-tests
- * Partition() without Enable(), or a second time, ends the simulation with its
- * message, in a child process
+ * Partition() without Enable(), a second time, or in an event once
+ * Simulator::Run() has started (at 0 s and at 1 ms) ends the simulation with
+ * its message, in a child process
  */
 class P4MtpMisuseTestCase : public TestCase
 {
   public:
-    /// \param twice whether Enable() comes first and Partition() runs twice
-    explicit P4MtpMisuseTestCase(bool twice)
-        : TestCase(twice ? "Partition() a second time ends the simulation with its message"
-                         : "Partition() without Enable() ends the simulation with its message"),
-          m_twice(twice)
+    /// \param misuse how Partition() is called
+    explicit P4MtpMisuseTestCase(Misuse misuse)
+        : TestCase(Name(misuse)),
+          m_misuse(misuse)
     {
     }
 
   private:
+    /**
+     * \param misuse how Partition() is called
+     * \return the name of the test case
+     */
+    static std::string Name(Misuse misuse)
+    {
+        const char* how[] = {"without Enable()",
+                             "a second time",
+                             "in an event at 0 s",
+                             "in an event at 1 ms"};
+        return std::string("Partition() ") + how[static_cast<int>(misuse)] +
+               " ends the simulation with its message";
+    }
+
     void DoRun() override
     {
-        const bool twice = m_twice;
-        p4sim_test::ChildResult result = p4sim_test::RunInChild([twice]() {
+        const Misuse misuse = m_misuse;
+        // The mark comes before the call that ends the simulation
+        p4sim_test::ChildResult result = p4sim_test::RunInChild([misuse]() {
             Simulator::Destroy();
-            if (twice)
+            if (misuse != Misuse::NO_ENABLE)
             {
                 P4MtpHelper::Enable(2);
             }
             CreateObject<Node>();
-            P4MtpHelper::Partition();
-            if (twice)
+            switch (misuse)
             {
-                std::cout << "FIRST PARTITION DONE" << std::endl;
+            case Misuse::NO_ENABLE:
                 P4MtpHelper::Partition();
+                break;
+            case Misuse::TWICE:
+                P4MtpHelper::Partition();
+                std::cout << "MARK" << std::endl;
+                P4MtpHelper::Partition();
+                break;
+            case Misuse::AT_START:
+            case Misuse::DURING_RUN:
+                Simulator::Schedule(misuse == Misuse::AT_START ? Seconds(0) : MilliSeconds(1),
+                                    []() {
+                                        std::cout << "MARK" << std::endl;
+                                        P4MtpHelper::Partition();
+                                    });
+                Simulator::Run();
+                break;
             }
         });
+        const char* message[] = {"Call P4MtpHelper::Enable() first",
+                                 "the network is partitioned already",
+                                 "the simulation has started",
+                                 "the simulation has started"};
         NS_TEST_EXPECT_MSG_EQ(result.aborted, true, "The simulation did not end");
-        NS_TEST_EXPECT_MSG_NE(result.output.find(twice ? "the network is partitioned already"
-                                                       : "Call P4MtpHelper::Enable() first"),
+        NS_TEST_EXPECT_MSG_NE(result.output.find(message[static_cast<int>(misuse)]),
                               std::string::npos,
                               "Unexpected message: " << result.output);
-        const bool firstDone = result.output.find("FIRST PARTITION DONE") != std::string::npos;
-        NS_TEST_EXPECT_MSG_EQ(firstDone, twice, "The first Partition(): " << result.output);
+        const bool marked = result.output.find("MARK") != std::string::npos;
+        const bool expectMark = misuse != Misuse::NO_ENABLE;
+        NS_TEST_EXPECT_MSG_EQ(marked,
+                              expectMark,
+                              "The call before the one that ends it: " << result.output);
     }
 
-    bool m_twice; ///< whether Enable() comes first and Partition() runs twice
+    Misuse m_misuse; ///< how Partition() is called
 };
 
 /**
@@ -436,8 +480,11 @@ static class P4MtpHelperTestSuite : public TestSuite
                                              Time(0),
                                              {1, 1, 1, 1, 1, 1}),
                     P4SIM_TEST_QUICK);
-        AddTestCase(new P4MtpMisuseTestCase(false), P4SIM_TEST_QUICK);
-        AddTestCase(new P4MtpMisuseTestCase(true), P4SIM_TEST_QUICK);
+        for (Misuse misuse :
+             {Misuse::NO_ENABLE, Misuse::TWICE, Misuse::AT_START, Misuse::DURING_RUN})
+        {
+            AddTestCase(new P4MtpMisuseTestCase(misuse), P4SIM_TEST_QUICK);
+        }
         AddTestCase(new P4MtpRunTestCase(), P4SIM_TEST_QUICK);
     }
 } g_p4MtpHelperTestSuite; ///< the suite

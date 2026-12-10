@@ -20,6 +20,7 @@
 #include "ns3/log.h"
 #include "ns3/p4-switch-core.h"
 
+#include <atomic>
 #include <bm/SimplePre.h>
 #include <bm/SimplePreLAG.h>
 #include <bm/Standard.h>
@@ -28,6 +29,8 @@
 #include <iostream>
 #include <mutex>
 #include <set>
+#include <sstream>
+#include <string>
 #include <thrift/TApplicationException.h>
 #include <thrift/TProcessor.h>
 #include <thrift/processor/TMultiplexedProcessor.h>
@@ -35,6 +38,7 @@
 #include <thrift/server/TThreadedServer.h>
 #include <thrift/transport/TBufferTransports.h>
 #include <thrift/transport/TServerSocket.h>
+#include <utility>
 
 NS_LOG_COMPONENT_DEFINE("P4SwitchCoreThrift");
 
@@ -177,6 +181,12 @@ class GuardedProcessor : public apache::thrift::TProcessor
 class ServerStart : public apache::thrift::server::TServerEventHandler
 {
   public:
+    /// @param where the switch and the port, for the message of a failure
+    explicit ServerStart(std::string where)
+        : m_where(std::move(where))
+    {
+    }
+
     /// @return the result: an empty string once the server listens, otherwise why not
     std::future<std::string> GetResult()
     {
@@ -202,9 +212,11 @@ class ServerStart : public apache::thrift::server::TServerEventHandler
         }
         if (!error.empty())
         {
-            // It may have left its port open and its connections running: end
-            // the process, as the exception did in the thread of BMv2's server
-            std::cerr << "P4sim: a Thrift server failed: " << error << std::endl;
+            // It may have left its port open and its connections running, or
+            // closed its port while the simulation goes on: end the process, as
+            // an exception did in the thread of BMv2's server
+            std::cerr << "P4sim: the Thrift server of " << m_where << " failed: " << error
+                      << std::endl;
             std::abort();
         }
     }
@@ -219,6 +231,7 @@ class ServerStart : public apache::thrift::server::TServerEventHandler
 
     std::promise<std::string> m_result; ///< see GetResult()
     bool m_set{false};                  ///< m_result is set; only the server's thread uses it
+    std::string m_where;                ///< the switch and the port
 };
 
 } // namespace
@@ -282,14 +295,20 @@ P4SwitchCore::ServeThrift(int port)
         std::make_shared<transport::TServerSocket>(port),
         std::make_shared<transport::TBufferedTransportFactory>(),
         std::make_shared<protocol::TBinaryProtocolFactory>());
-    auto start = std::make_shared<ServerStart>();
+    std::ostringstream where;
+    where << "switch ID " << m_p4SwitchId << " (port " << port << ")";
+    auto start = std::make_shared<ServerStart>(where.str());
     m_thriftServer->setServerEventHandler(start);
     std::future<std::string> listens = start->GetResult();
-    m_thriftThread = std::thread([server = m_thriftServer, start]() {
+    std::atomic<bool>* stopped = &m_thriftStopped;
+    m_thriftThread = std::thread([server = m_thriftServer, start, stopped]() {
         try
         {
             server->serve();
-            start->Ended("");
+            // serve() returns when it is stopped, but also when it cannot take
+            // a client any more (accept() fails, for instance without a free
+            // file descriptor)
+            start->Ended(*stopped ? "" : "it stopped taking clients");
         }
         catch (const std::exception& e)
         {
@@ -310,6 +329,8 @@ P4SwitchCore::StopThriftServices()
 {
     NS_LOG_FUNCTION(this);
     NS_ASSERT_MSG(GetRuntimeCallSwitch() == nullptr, "StopThriftServices() in a runtime call");
+    // Before the server stops, so that its thread knows that it was stopped
+    m_thriftStopped = true;
     // The server first: it takes no client any more, and interrupts the reads of
     // its connections, also one that a call waits for under the lock
     if (m_thriftThread.joinable())

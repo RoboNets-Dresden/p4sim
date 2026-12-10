@@ -202,7 +202,8 @@ class P4SwitchCore : public bm::Switch
      * destroyed"). Then the server closes its port and its connections, and its
      * threads end: a runtime CLI that comes later cannot connect, and never
      * reaches the freed switch. The switch does not serve again:
-     * StartThriftServer() does nothing afterwards.
+     * StartThriftServer() does nothing afterwards, also if the server had not
+     * started.
      */
     void StopThriftServices();
 
@@ -349,7 +350,8 @@ class P4SwitchCore : public bm::Switch
     void SetFlowTableLoader(P4SwitchNetDevice::FlowTableLoader loader);
 
     /**
-     * @brief Start the Thrift server of this switch, unless it runs already
+     * @brief Start the Thrift server of this switch, unless it was started or
+     *        stopped (StopThriftServices()) already
      *
      * A runtime CLI or controller of your own can then connect to
      * GetThriftPort(). The first runtime CLI that runs on the switch
@@ -358,17 +360,18 @@ class P4SwitchCore : public bm::Switch
      * of its own, with its services only, which runs until
      * StopThriftServices(). Call it after InitializeSwitchFromP4Json(). It
      * returns once the server listens, and ends the simulation if the server
-     * cannot listen on the port.
+     * cannot listen on the port. A server that fails later, or stops taking
+     * clients without StopThriftServices(), ends the process with a message.
      */
     void StartThriftServer();
 
     /**
-     * @brief Whether the Thrift server of this switch runs
+     * @brief Whether the Thrift server of this switch was started
      *
      * StartThriftServer() starts it, also the first runtime CLI that runs on
      * the switch (ExecuteCliCommands()).
      *
-     * @return true once it was started
+     * @return true once it was started, also after StopThriftServices()
      */
     bool IsThriftServerStarted() const;
 
@@ -1123,6 +1126,9 @@ class P4SwitchCore : public bm::Switch
     std::shared_ptr<apache::thrift::TMultiplexedProcessor> m_thriftProcessor;
     std::shared_ptr<apache::thrift::server::TServer> m_thriftServer; //!< see ServeThrift()
     std::thread m_thriftThread; //!< runs m_thriftServer until StopThriftServices()
+    /// StopThriftServices() was called: the switch does not serve again, and the
+    /// server's thread tells a stop from a failure by it
+    std::atomic<bool> m_thriftStopped{false};
 
     /**
      * @brief Run the ingress pipeline on the next packet of the input buffer,

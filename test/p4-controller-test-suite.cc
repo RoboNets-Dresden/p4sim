@@ -9,8 +9,12 @@
  * core. Also the commands that simple_switch_CLI adds to the runtime CLI, through
  * the "simple_switch" Thrift service, and those of psa_switch_CLI on a PSA switch,
  * through the "psa_switch" service. Switches that start their Thrift servers in
- * several threads at once each serve their own services.
+ * several threads at once each serve their own services. The server of a
+ * destroyed switch closes its connections and its port, and one that cannot
+ * take a client ends the process with a message.
  */
+
+#include "run-in-child.h"
 
 #include "ns3/core-module.h"
 #include "ns3/network-module.h"
@@ -22,10 +26,17 @@
 #include "ns3/test.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <netinet/in.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
 #include <thread>
+#include <unistd.h>
+#include <vector>
 
 using namespace ns3;
 
@@ -137,7 +148,8 @@ for rpc in [client.mirroring_session_delete, client.mirroring_session_get,
  * get_time_elapsed_us of "simple_switch" or "psa_switch". It prints "ok", "error
  * <message>" (the service answered with an exception), "cannot connect", or
  * "closed" (the server closed the connection). With \p goFile, it prints
- * "connected" once it is, and calls when that file exists. The client finds
+ * "connected" once it is, and calls when that file exists, or after 30 s at the
+ * latest, so that a test that fails does not leave it waiting. The client finds
  * BMv2's Python modules as \p cli does (see DeletePsaMirroringSession()).
  */
 std::string
@@ -176,7 +188,7 @@ client = Service.Client(TMultiplexedProtocol.TMultiplexedProtocol(
     TBinaryProtocol.TBinaryProtocol(transport), service))
 if len(sys.argv) > 4:
     print("connected", flush=True)
-    for _ in range(1000):
+    for _ in range(3000):
         if os.path.exists(sys.argv[4]):
             break
         time.sleep(0.01)
@@ -1171,6 +1183,7 @@ class P4DestroyedSwitchThriftTestCase : public P4TestCase
                                   "The connection to " << services[i]
                                                        << " should be closed with the switch");
         }
+        std::remove(go.c_str());
         out = RunCli(m_cli, port, {"get_time_elapsed"});
         NS_TEST_EXPECT_MSG_NE(out.find("Could not connect to thrift client on port"),
                               std::string::npos,
@@ -1188,6 +1201,78 @@ class P4DestroyedSwitchThriftTestCase : public P4TestCase
     std::string m_cli;     ///< the runtime CLI
     std::string m_service; ///< the Thrift service of the architecture
     std::string m_json;    ///< the P4 program
+};
+
+/**
+ * \ingroup p4sim-tests
+ * A Thrift server that stops taking clients without StopThriftServices() ends
+ * the process with a message, instead of closing its port while the
+ * simulation goes on. In a child process, a v1model switch starts its server,
+ * the process takes all its file descriptors but one, and a client connects
+ * with the last: the server's accept() fails (EMFILE), and its serve() returns.
+ */
+class P4ThriftServerFailureTestCase : public P4TestCase
+{
+  public:
+    P4ThriftServerFailureTestCase()
+        : P4TestCase("A Thrift server that cannot take a client ends the process with a message")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const std::string json = CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json");
+        const p4sim_test::ChildResult result = p4sim_test::RunInChild([json]() {
+            Simulator::Destroy();
+            Ptr<Node> node = CreateObject<Node>();
+            Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+            sw->SetAttribute("P4SwitchArch", UintegerValue(0));
+            sw->SetAttribute("JsonPath", StringValue(json));
+            sw->SetAttribute("StartThriftServer", BooleanValue(true));
+            sw->SetAttribute("BmLogLevel", StringValue("off"));
+            node->AddDevice(sw);
+            sw->Initialize();
+            const int port = sw->GetThriftPort();
+
+            // All file descriptors but one (at most 4096, not a large limit)
+            rlimit files{};
+            getrlimit(RLIMIT_NOFILE, &files);
+            files.rlim_cur = std::min<rlim_t>(files.rlim_cur, 4096);
+            setrlimit(RLIMIT_NOFILE, &files);
+            std::vector<int> taken;
+            for (int fd; (fd = dup(STDERR_FILENO)) >= 0;)
+            {
+                taken.push_back(fd);
+            }
+            if (taken.empty())
+            {
+                std::cout << "no file descriptor to take" << std::endl;
+                return;
+            }
+            close(taken.back());
+            const int client = socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons(static_cast<uint16_t>(port));
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            const bool connected =
+                client >= 0 &&
+                connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+            std::cout << "MARK connected " << connected << std::endl;
+            // The server's thread ends the process meanwhile
+            std::this_thread::sleep_for(std::chrono::seconds(10));
+            std::cout << "the process still runs" << std::endl;
+        });
+        NS_TEST_EXPECT_MSG_NE(result.output.find("MARK connected 1"),
+                              std::string::npos,
+                              "The client did not connect: " << result.output);
+        NS_TEST_EXPECT_MSG_EQ(result.aborted, true, "The process did not end: " << result.output);
+        NS_TEST_EXPECT_MSG_NE(result.output.find("failed: it stopped taking clients"),
+                              std::string::npos,
+                              "Unexpected message: " << result.output);
+    }
 };
 
 /**
@@ -1241,6 +1326,7 @@ class P4ControllerTestSuite : public TestSuite
                                                         "psa_switch",
                                                         "p4src/simple_psa/simple_psa.json"),
                     P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftServerFailureTestCase, P4SIM_TEST_QUICK);
     }
 };
 

@@ -152,7 +152,7 @@ P4SwitchNetDevice::GetTypeId()
                           "flow table with FlowTableLoader Cli, a file that only the CLI can "
                           "run, P4SwitchCore::ExecuteCliCommands()) starts it anyway. A "
                           "running server holds 5 more file descriptors and a thread until "
-                          "the process ends.",
+                          "the switch is destroyed (Dispose()).",
                           BooleanValue(false),
                           MakeBooleanAccessor(&P4SwitchNetDevice::m_startThriftServer),
                           MakeBooleanChecker())

@@ -1847,8 +1847,8 @@ void
 P4SwitchCore::StartThriftServer()
 {
     // The server is started once per switch: later calls use it. A second
-    // server could not bind the port.
-    if (m_thriftServerStarted)
+    // server could not bind the port. A stopped switch does not serve again.
+    if (m_thriftServerStarted || m_thriftStopped)
     {
         return;
     }

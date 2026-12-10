@@ -146,9 +146,10 @@ class P4LearningTable
 
     /**
      * Cancel the aging of an entry that the table forgets. A runtime call runs
-     * outside the simulation (P4SwitchCore::GetRuntimeCallSwitch()) and must not
-     * use the simulator: then the next digest or the destructor cancels it, and
-     * until then Age() finds the key gone, or refreshed.
+     * outside the simulation (P4SwitchCore::GetRuntimeCallSwitch()); with a
+     * simulator that has a clock per thread (P4SwitchCore::HasThreadClocks()) it
+     * must not use the simulator's events: then the next digest or the destructor
+     * cancels it, and until then Age() finds the key gone, or refreshed.
      * \param expiry the aging
      */
     void CancelExpiry(const EventId& expiry);

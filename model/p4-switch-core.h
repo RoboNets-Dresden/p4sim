@@ -43,6 +43,8 @@ class TProcessor;
 } // namespace thrift
 } // namespace apache
 
+class P4RuntimeCallTestCase;
+
 namespace ns3
 {
 
@@ -430,8 +432,8 @@ class P4SwitchCore : public bm::Switch
      *
      * The switch reads the simulation clock through this function. A runtime
      * call runs outside the simulation (GetRuntimeCallSwitch()). A simulator with
-     * a clock per thread (Unison for ns-3) has none for it: then it gets the time
-     * at which the switch last read the clock, for the commands of
+     * a clock per thread (HasThreadClocks()) has none for it: then it gets the
+     * time at which the switch last read the clock, for the commands of
      * ExecuteCliCommands() the time of the event that runs them. Any other
      * simulator has one clock, which the runtime call reads.
      *
@@ -440,13 +442,27 @@ class P4SwitchCore : public bm::Switch
     Time SimulationNow();
 
     /**
+     * @brief Whether the simulator has a clock per thread
+     *
+     * The multithreaded and the hybrid simulator of Unison for ns-3, which the
+     * user chooses (MtpInterface::Enable()), run the events in several threads
+     * and have no clock and no events for any other thread. Then a runtime call
+     * reads the time through SimulationNow() and leaves the simulator's events
+     * alone. With any other simulator, ns-3's default among them, a runtime call
+     * uses the simulator.
+     *
+     * @return whether the simulator of the switch has a clock per thread
+     */
+    bool HasThreadClocks() const;
+
+    /**
      * @brief The switch whose runtime call this thread runs
      *
      * A runtime call (Thrift: the runtime CLI or a controller) runs in a thread
-     * of BMv2's Thrift server, outside the simulation. It must not schedule or
-     * cancel events, and it reads the time through SimulationNow(): a parallel
-     * simulator (Unison for ns-3) has no clock and no events for that thread. The
-     * switch's events, in turn, may run in any thread of a parallel simulator.
+     * of BMv2's Thrift server, outside the simulation. With a simulator that has
+     * a clock per thread (HasThreadClocks()), it must not schedule or cancel
+     * events, and it reads the time through SimulationNow(). The switch's events,
+     * in turn, may run in any thread of a parallel simulator.
      *
      * @return the switch, or nullptr outside a runtime call
      */
@@ -1020,6 +1036,9 @@ class P4SwitchCore : public bm::Switch
     std::unordered_map<std::string, int> m_addressMap;
 
   private:
+    /// Puts its switch into the mode of a simulator with a clock per thread
+    friend class ::P4RuntimeCallTestCase;
+
     /// Look up the scheduler's input and output fields in the loaded program;
     /// end the simulation if one is missing
     void ResolveSchedulerFields();

@@ -218,7 +218,7 @@ P4LearningTable::StartAging(const std::string& key, Entry& entry)
 void
 P4LearningTable::CancelExpiry(const EventId& expiry)
 {
-    if (P4SwitchCore::GetRuntimeCallSwitch() != nullptr)
+    if (m_core.HasThreadClocks() && P4SwitchCore::GetRuntimeCallSwitch() != nullptr)
     {
         m_staleExpiries.push_back(expiry);
         return;

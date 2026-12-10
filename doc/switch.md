@@ -38,6 +38,10 @@ NetDeviceContainer hostDevs = eth.Install(sw, terminals);
 
 ### Parallel simulators
 
+A parallel simulation is an option for users who need the speed; P4sim needs no
+setting of its own for it and follows the simulator that the program chooses.
+With ns-3's default simulator, nothing in this section applies.
+
 A parallel simulator (ns-3's MPI simulators, or the multithreaded simulator of
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3)) runs the nodes of
 each system (`Node::GetSystemId()`) on its own and keeps the systems in step only
@@ -52,13 +56,16 @@ point-to-point links (`P4PointToPointHelper`) instead.
 Unison runs the systems in several threads of one process, the switches of
 different systems at the same time. A runtime call (Thrift: the runtime CLI, or
 a controller of your own) runs in a thread of BMv2's Thrift server, for which
-Unison has no clock and no events. There `get_time_elapsed` and
-`get_time_since_epoch` report the time at which the switch last read the clock:
-for the commands of `ExecuteCliCommands()`, and a flow table that the CLI loads,
-the time of the event that runs them. With any other simulator they read the
-simulation clock. A swap asked for in a runtime call takes place in the
-simulation, at the next packet event of the switch, as always; the switches
-start their Thrift servers one at a time.
+Unison has no clock and no events. With Unison's multithreaded or hybrid
+simulator (`P4SwitchCore::HasThreadClocks()`), `get_time_elapsed` and
+`get_time_since_epoch` there report the time at which the switch last read the
+clock: for the commands of `ExecuteCliCommands()`, and a flow table that the CLI
+loads, the time of the event that runs them. A learning table leaves the aging
+of the entries that a runtime call removes to the simulation. With any other
+simulator, runtime calls read the simulation clock and cancel the aging as
+before. A swap asked for in a runtime call takes place in the simulation, at the
+next packet event of the switch, as always; the switches start their Thrift
+servers one at a time.
 
 ## Pipeline and queues of the switch
 

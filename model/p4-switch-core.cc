@@ -599,7 +599,8 @@ P4SwitchCore::P4SwitchCore(P4SwitchNetDevice* netDevice,
     static int switch_id = 1;
     m_p4SwitchId = switch_id++;
     m_threadClocks = SimulatorHasThreadClocks();
-    // What the runtime calls read until the switch reads the clock again
+    // With a clock per thread: what the runtime calls read until the switch
+    // reads the clock again
     SimulationNow();
     // Before the first program is loaded: its meters count time from now on
     UseSimulationTimeForMeters<bm::Meter>();
@@ -2084,7 +2085,8 @@ P4SwitchCore::RunCli(const std::string& commandsFile,
     std::string cmd = "PYTHONIOENCODING=utf-8:surrogateescape " + m_thriftCommand +
                       " --thrift-port " + std::to_string(port);
     NS_LOG_DEBUG("Executing CLI command: " << cmd);
-    // The commands run in runtime calls, which read the time of this event
+    // The commands run in runtime calls, which with a clock per thread read the
+    // time of this event
     SimulationNow();
     std::string output = RunWithInput(cmd, fd);
     close(fd);
@@ -2100,13 +2102,23 @@ P4SwitchCore::GetTimeStamp()
 Time
 P4SwitchCore::SimulationNow()
 {
-    if (m_threadClocks && GetRuntimeCallSwitch() != nullptr)
+    if (!m_threadClocks)
+    {
+        return Simulator::Now();
+    }
+    if (GetRuntimeCallSwitch() != nullptr)
     {
         return TimeStep(m_clock.load(std::memory_order_relaxed));
     }
     Time now = Simulator::Now();
     m_clock.store(now.GetTimeStep(), std::memory_order_relaxed);
     return now;
+}
+
+bool
+P4SwitchCore::HasThreadClocks() const
+{
+    return m_threadClocks;
 }
 
 Ptr<Packet>

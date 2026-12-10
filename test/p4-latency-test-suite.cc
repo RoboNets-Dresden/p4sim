@@ -32,8 +32,9 @@
  *   the control-plane path with its delay, and a program swap, after which
  *   the table learns again; it forgets the entries the control plane deletes,
  *   clears or resets.
- * - The runtime CLI, outside the simulation, uses no simulator event when it
- *   reads the time, removes learned entries or asks for a swap.
+ * - With a simulator that has a clock per thread (Unison for ns-3), the
+ *   runtime CLI, outside the simulation, uses no simulator event when it reads
+ *   the time, removes learned entries or asks for a swap.
  */
 
 #include "ns3/bm-event-observer.h"
@@ -1598,8 +1599,9 @@ class LearningControlPlaneRemovalTestCase : public TestCase
 
 /**
  * The default simulator, which counts the calls on its events from a thread
- * other than the one that created it: a parallel simulator (Unison for ns-3)
- * has no events for such a thread, as one of BMv2's Thrift server, and crashes.
+ * other than the one that created it: a simulator with a clock per thread
+ * (Unison for ns-3) has no events for such a thread, as one of BMv2's Thrift
+ * server, and crashes.
  */
 class SimulationThreadCheck : public DefaultSimulatorImpl
 {
@@ -1689,19 +1691,22 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
 /**
  * \ingroup p4sim-tests
  * The calls of the runtime CLI run in a thread of BMv2's Thrift server, outside
- * the simulation, and must not schedule or cancel events: a parallel simulator
- * has no events for that thread. At 5 ms, after S1 ... S4 are learned, the CLI
- * reads the time (get_time_elapsed, get_time_since_epoch), removes the learned
- * entries (table_delete of S2, table_clear, reset_state), loads the same program
- * and asks for the swap. No call reaches the simulator's events; the swap waits
- * for the next packet, S5 at 6 ms, which the new program learns.
+ * the simulation. With a simulator that has a clock per thread (Unison for
+ * ns-3), they must not schedule or cancel events: it has no events for that
+ * thread. The test puts its switch into that mode (P4SwitchCore::HasThreadClocks(),
+ * which it may set as a friend), on the default simulator, which counts the
+ * calls. At 5 ms, after S1 ... S4 are learned, the CLI reads the time
+ * (get_time_elapsed, get_time_since_epoch), removes the learned entries
+ * (table_delete of S2, table_clear, reset_state), loads the same program and
+ * asks for the swap. No call reaches the simulator's events; the swap waits for
+ * the next packet, S5 at 6 ms, which the new program learns.
  */
-class RuntimeCallTestCase : public TestCase
+class P4RuntimeCallTestCase : public TestCase
 {
   public:
-    RuntimeCallTestCase()
-        : TestCase("Runtime CLI: reading the time, removing learned entries and a swap use no "
-                   "simulator event")
+    P4RuntimeCallTestCase()
+        : TestCase("Runtime CLI with a clock per thread: reading the time, removing learned "
+                   "entries and a swap use no simulator event")
     {
     }
 
@@ -1720,6 +1725,10 @@ class RuntimeCallTestCase : public TestCase
         setup.enableSwap = true;
         Network net = Build(setup);
         P4SwitchCore* core = net.sw->GetCore();
+        NS_TEST_ASSERT_MSG_EQ(core->HasThreadClocks(),
+                              false,
+                              "The default simulator has a clock per thread");
+        core->m_threadClocks = true;
         P4LearningTable* table = core->GetLearningTable();
         NS_TEST_ASSERT_MSG_EQ((table != nullptr), true, "No learning table");
 
@@ -2336,6 +2345,6 @@ static class P4LatencyTestSuite : public TestSuite
         {
             AddTestCase(new LearningControlPlaneRemovalTestCase(mode), P4SIM_TEST_QUICK);
         }
-        AddTestCase(new RuntimeCallTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new P4RuntimeCallTestCase(), P4SIM_TEST_QUICK);
     }
 } g_p4LatencyTestSuite;

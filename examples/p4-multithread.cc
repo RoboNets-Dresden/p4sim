@@ -55,9 +55,11 @@ using namespace ns3;
 namespace
 {
 
-/// What a host received. Each host has its own, on a cache line of its own:
-/// Unison runs the hosts of different systems in different threads, which must
-/// not write one counter, and would slow each other down on one cache line
+/// What a host received. Each host has its own: Unison runs the hosts of
+/// different systems in different threads, which must not write one counter.
+/// Each is also on a cache line of its own, so that two threads never write one
+/// line (false sharing). In this example that makes no measurable difference: a
+/// host counts a packet far less often than BMv2 works on one
 struct alignas(64) Received
 {
     uint64_t packets{0}; ///< packets

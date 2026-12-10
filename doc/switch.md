@@ -69,6 +69,7 @@ P4MtpHelper::Partition(); // right before Simulator::Run(); returns the systems
 Simulator::Run();
 ```
 
+`examples/p4-multithread.cc` is a small network that does this.
 `P4MtpHelper::GetSystems()` returns the system of each node without changing
 anything. Each switch with its switched-Ethernet hosts becomes a system, and so
 does each node of a network of P4 point-to-point links. The more systems and the

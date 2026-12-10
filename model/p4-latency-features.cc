@@ -391,20 +391,20 @@ class LatencyEventObserver : public bm::EventObserverIface
     }
 };
 
-/// Registers the observer once; BMv2 has no way to remove it, so it lives as long as the process
-void
-RegisterObserver()
-{
-    static LatencyEventObserver observer;
-    static bool registered = false;
-    if (!registered)
-    {
-        bm::EventObserverRegistry::get()->register_observer(&observer);
-        registered = true;
-    }
-}
-
 } // namespace
+
+void
+LatencyFeatureCollector::RegisterObserver()
+{
+    // BMv2 has no way to remove an observer, so it lives as long as the process.
+    // A static is initialized once, also when several threads get here at once.
+    static const bool registered = []() {
+        static LatencyEventObserver observer;
+        bm::EventObserverRegistry::get()->register_observer(&observer);
+        return true;
+    }();
+    (void)registered;
+}
 
 LatencyFeatureCollector::LatencyFeatureCollector(PacketLatencyFeatures* features,
                                                  const std::string& parser,

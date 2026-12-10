@@ -14,7 +14,9 @@
  * have left the pipeline and hold no PHV; the swap waits for them too, as for
  * the frames in a transfer buffer. The pipeline core has no queue: it is tested
  * with an idle switch. A swap that waits for a frame in the pipeline of a PNA NIC
- * takes place when the NIC drops that frame.
+ * takes place when the NIC drops that frame. A swap asked for in another thread
+ * than the one that created the switch, as a parallel simulator runs the events,
+ * takes effect at once in an idle switch, too.
  */
 
 #include "ns3/core-module.h"
@@ -30,6 +32,7 @@
 
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 using namespace ns3;
 
@@ -72,6 +75,7 @@ enum class SwapBy
     CONTROLLER, ///< P4Controller::LoadNewConfig() and SwapConfigs()
     CORE,       ///< load_new_config() and swap_configs() of the P4 core
     CLI,        ///< load_new_config_file and swap_configs in simple_switch_CLI
+    THREAD,     ///< as CORE, in another thread (a parallel simulator's event)
 };
 
 } // namespace
@@ -103,6 +107,7 @@ class ConfigSwapTestCase : public TestCase
         : TestCase(archName + ": a swap " +
                    (by == SwapBy::CLI          ? "from simple_switch_CLI "
                     : by == SwapBy::CONTROLLER ? "from P4Controller "
+                    : by == SwapBy::THREAD     ? "from another thread of the simulation "
                                                : "") +
                    (busy ? "waits for the frames in the switch, and later frames use the new "
                            "program"
@@ -172,6 +177,19 @@ ConfigSwapTestCase::Swap()
         std::ofstream(commands) << "load_new_config_file " << json << "\nswap_configs\n";
         int status = core->ExecuteCliCommands(commands); // the macro may evaluate it twice
         NS_TEST_EXPECT_MSG_EQ(status, 0, "simple_switch_CLI failed");
+        break;
+    }
+    case SwapBy::THREAD: {
+        // A parallel simulator runs the events of a switch in any of its
+        // threads, not only in the one that created the switch
+        bm::RuntimeInterface::ErrorCode loaded = bm::RuntimeInterface::NO_ONGOING_SWAP;
+        bm::RuntimeInterface::ErrorCode swapped = bm::RuntimeInterface::NO_ONGOING_SWAP;
+        std::thread([&]() {
+            loaded = core->load_new_config(ReadFile(json));
+            swapped = core->swap_configs();
+        }).join();
+        NS_TEST_EXPECT_MSG_EQ(loaded, bm::RuntimeInterface::SUCCESS, "load_new_config failed");
+        NS_TEST_EXPECT_MSG_EQ(swapped, bm::RuntimeInterface::SUCCESS, "swap_configs failed");
         break;
     }
     }
@@ -413,6 +431,8 @@ static class P4ConfigSwapTestSuite : public TestSuite
             new ConfigSwapTestCase("v1model", P4SWITCH_ARCH_V1MODEL, true, SwapBy::CONTROLLER),
             P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("v1model", P4SWITCH_ARCH_V1MODEL, true, SwapBy::CLI),
+                    P4SIM_TEST_QUICK);
+        AddTestCase(new ConfigSwapTestCase("v1model", P4SWITCH_ARCH_V1MODEL, false, SwapBy::THREAD),
                     P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("pna", P4NIC_ARCH_PNA, false, SwapBy::CORE),
                     P4SIM_TEST_QUICK);

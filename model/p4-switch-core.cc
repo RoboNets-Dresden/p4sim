@@ -32,6 +32,7 @@
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/p4sim-ns3-compat.h"
 #include "ns3/rng-seed-manager.h"
+#include "ns3/simulator-impl.h"
 #include "ns3/simulator.h"
 #include "ns3/switched-ethernet-channel.h"
 
@@ -62,6 +63,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <thread>
 #include <type_traits>
 #include <unistd.h>
 
@@ -74,12 +76,25 @@ NS_LOG_COMPONENT_DEFINE("P4SwitchCore");
 namespace
 {
 
-/// The current simulation time on the clock of BMv2's meters
+/// Whether the simulator has a clock per thread, and none for any other thread:
+/// the multithreaded and the hybrid simulator of Unison for ns-3
+bool
+SimulatorHasThreadClocks()
+{
+    const std::string name = ns3::Simulator::GetImplementation()->GetInstanceTypeId().GetName();
+    return name == "ns3::MultithreadedSimulatorImpl" || name == "ns3::HybridSimulatorImpl";
+}
+
+/// The current simulation time on the clock of BMv2's meters. A program that a
+/// runtime call loads creates its meters outside the simulation: they read the
+/// time of that switch.
 bm::Meter::clock::time_point
 MeterClockNow()
 {
+    ns3::P4SwitchCore* runtimeCallSwitch = ns3::P4SwitchCore::GetRuntimeCallSwitch();
+    ns3::Time now = runtimeCallSwitch ? runtimeCallSwitch->SimulationNow() : ns3::Simulator::Now();
     return bm::Meter::clock::time_point(std::chrono::duration_cast<bm::Meter::clock::duration>(
-        std::chrono::nanoseconds(ns3::Simulator::Now().GetNanoSeconds())));
+        std::chrono::nanoseconds(now.GetNanoSeconds())));
 }
 
 /// Whether BMv2's meters take a time source (patches/bmv2-meter-clock.patch)
@@ -583,8 +598,9 @@ P4SwitchCore::P4SwitchCore(P4SwitchNetDevice* netDevice,
 {
     static int switch_id = 1;
     m_p4SwitchId = switch_id++;
-    // The device creates its core when the simulation initializes it
-    m_simulationThread = std::this_thread::get_id();
+    m_threadClocks = SimulatorHasThreadClocks();
+    // What the runtime calls read until the switch reads the clock again
+    SimulationNow();
     // Before the first program is loaded: its meters count time from now on
     UseSimulationTimeForMeters<bm::Meter>();
     NS_LOG_INFO("Initialized P4 Switch with ID: " << m_p4SwitchId);
@@ -635,9 +651,10 @@ P4SwitchCore::swap_configs()
         return bm::SwitchWContexts::swap_configs();
     }
     m_swapPending = true;
-    // The runtime CLI calls from the Thrift server's thread: then the
-    // simulation swaps at the next packet event of this switch.
-    if (std::this_thread::get_id() == m_simulationThread)
+    // A runtime call runs outside the simulation: then the simulation swaps at
+    // the next packet event of this switch. Any other caller is an event of the
+    // simulation, which a parallel simulator may run in any of its threads.
+    if (GetRuntimeCallSwitch() == nullptr)
     {
         TrySwap();
     }
@@ -1221,7 +1238,7 @@ P4SwitchCore::IngressPass::IngressDone()
     // The latency counts from the first bit (cut-through) or the last bit of
     // the frame; a packet that is not a received frame (resubmit,
     // recirculation) enters the pipeline now
-    Time now = Simulator::Now();
+    Time now = m_core.SimulationNow();
     Time base = now;
     auto arrival = m_core.m_arrivals.find(m_packetId);
     if (arrival != m_core.m_arrivals.end())
@@ -1376,7 +1393,7 @@ P4SwitchCore::NoteDeparture(uint32_t port, uint32_t frameBytes)
     }
     // The frame on the wire sets when the port is free again, whatever size it
     // had when the port was booked: the egress may have added or removed headers
-    m_egressFrameEnd[port] = Simulator::Now() + GetEgressWireTime(port, frameBytes);
+    m_egressFrameEnd[port] = SimulationNow() + GetEgressWireTime(port, frameBytes);
     m_egressBookings.erase(port);
 }
 
@@ -1388,7 +1405,7 @@ P4SwitchCore::NoteEgressDrop(uint32_t port)
     // device for longer than booked) may not be the one booked last, and keeps
     // the booking
     auto booking = m_egressBookings.find(port);
-    if (booking == m_egressBookings.end() || booking->second.start != Simulator::Now())
+    if (booking == m_egressBookings.end() || booking->second.start != SimulationNow())
     {
         return;
     }
@@ -1454,7 +1471,7 @@ P4SwitchCore::EnterPipeline(uint32_t egress_port,
                             std::unique_ptr<bm::Packet>&& packet)
 {
     CheckPendingSwap(); // a full egress queue, or a busy port without one, drops the packet
-    Time now = Simulator::Now();
+    Time now = SimulationNow();
     // The packet of an ingress pass leaves at the time the target profile
     // gives it (IngressPass); other packets PipelineDelay later
     Time leaves = m_passReleaseSet ? std::max(m_passRelease, now) : now + m_pipelineDelay;
@@ -1485,7 +1502,7 @@ void
 P4SwitchCore::ReleaseFromPipeline()
 {
     CheckPendingSwap(); // a full egress queue drops the packet
-    Time now = Simulator::Now();
+    Time now = SimulationNow();
     while (!m_pipelinePackets.empty() && m_pipelinePackets.front().leaves <= now)
     {
         PipelinePacket next = std::move(m_pipelinePackets.front());
@@ -1520,7 +1537,7 @@ P4SwitchCore::LeavePipeline(uint32_t egress_port,
     // entered the pipeline: the frames before it on that port have passed the
     // egress by now, and they keep the port busy for their size after it.
     if (m_targetProfile && m_targetProfile->queueCapacity == 0 &&
-        !ReserveEgress(egress_port, Simulator::Now(), frameBytes))
+        !ReserveEgress(egress_port, SimulationNow(), frameBytes))
     {
         NS_LOG_DEBUG("Switch " << m_p4SwitchId << ": egress port " << egress_port
                                << " busy, frame dropped");
@@ -1555,7 +1572,7 @@ P4SwitchCore::StartIngress()
         return; // the pending ServeIngress() takes it
     }
     // An idle pipeline takes the packet at once, a busy one when it is free
-    Time now = Simulator::Now();
+    Time now = SimulationNow();
     if (now >= m_ingressFreeAt)
     {
         ServeIngress();
@@ -1576,7 +1593,7 @@ P4SwitchCore::ServeIngress()
         return;
     }
     // The pipeline is busy with this packet for one service time
-    m_ingressFreeAt = Simulator::Now() + m_ingressServiceTime;
+    m_ingressFreeAt = SimulationNow() + m_ingressServiceTime;
     HandleIngressPipeline();
     if (GetNInputPackets() > 0 && !P4simIsPending(m_ingressEvent))
     {
@@ -1590,7 +1607,7 @@ P4SwitchCore::CountReentry(const bm::Packet& packet)
 {
     // Only the passes at one point in time count: a loop in which time goes on
     // (SwitchRate, PipelineDelay, a busy port) does not stop the simulation
-    Time now = Simulator::Now();
+    Time now = SimulationNow();
     if (now != m_reentryTime)
     {
         m_reentries.clear();
@@ -1690,6 +1707,9 @@ P4SwitchCore::InitializeSwitchFromP4Json(const std::string& jsonPath)
                                   << m_targetProfile->name
                                   << " needs BMv2's pipeline events; this BMv2 was built "
                                      "without its event logger (--disable-elogger)");
+        // Now, before the packets: a parallel simulator runs the packets of the
+        // switches in several threads, which all read BMv2's list of observers
+        LatencyFeatureCollector::RegisterObserver();
         m_programFeatures = std::make_unique<P4LatencyFeatures>();
         std::string error;
         NS_ABORT_MSG_IF(!m_programFeatures->LoadFile(jsonPath, &error),
@@ -1854,6 +1874,10 @@ P4SwitchCore::StartThriftServer()
     NS_ABORT_MSG_IF(m_thriftPort == 0,
                     "Switch ID " << m_p4SwitchId
                                  << ": StartThriftServer() before InitializeSwitchFromP4Json()");
+    // One switch at a time: a parallel simulator runs the switches in several
+    // threads, and each server points bm_runtime::processor_ to its own processor
+    static std::mutex startMutex;
+    std::lock_guard<std::mutex> lock(startMutex);
     std::string files = CheckFileDescriptors(THRIFT_FILE_DESCRIPTORS);
     NS_ABORT_MSG_IF(!files.empty(), "Switch ID " << m_p4SwitchId << ": " << files);
     m_thriftServerStarted = true;
@@ -2060,6 +2084,8 @@ P4SwitchCore::RunCli(const std::string& commandsFile,
     std::string cmd = "PYTHONIOENCODING=utf-8:surrogateescape " + m_thriftCommand +
                       " --thrift-port " + std::to_string(port);
     NS_LOG_DEBUG("Executing CLI command: " << cmd);
+    // The commands run in runtime calls, which read the time of this event
+    SimulationNow();
     std::string output = RunWithInput(cmd, fd);
     close(fd);
     return ReportCliErrors(commandsFile, commands, output) ? 1 : 0;
@@ -2068,7 +2094,19 @@ P4SwitchCore::RunCli(const std::string& commandsFile,
 uint64_t
 P4SwitchCore::GetTimeStamp()
 {
-    return Simulator::Now().GetNanoSeconds() - m_startTimestamp;
+    return SimulationNow().GetNanoSeconds() - m_startTimestamp;
+}
+
+Time
+P4SwitchCore::SimulationNow()
+{
+    if (m_threadClocks && GetRuntimeCallSwitch() != nullptr)
+    {
+        return TimeStep(m_clock.load(std::memory_order_relaxed));
+    }
+    Time now = Simulator::Now();
+    m_clock.store(now.GetTimeStep(), std::memory_order_relaxed);
+    return now;
 }
 
 Ptr<Packet>

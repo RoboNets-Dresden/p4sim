@@ -30,7 +30,6 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -347,7 +346,8 @@ class P4SwitchCore : public bm::Switch
      * (ExecuteCliCommands()) starts it too, and P4SwitchNetDevice does at
      * start-up with its StartThriftServer attribute. BMv2 cannot stop the
      * server: it runs until the process ends. Call it after
-     * InitializeSwitchFromP4Json().
+     * InitializeSwitchFromP4Json(). Switches in several threads start their
+     * servers one after the other.
      */
     void StartThriftServer();
 
@@ -417,12 +417,40 @@ class P4SwitchCore : public bm::Switch
      * @brief Returns the elapsed time since the switch started.
      *
      * This function calculates the difference between the current simulation time
-     * (in nanoseconds) and the recorded start timestamp of the switch. Notice the
-     * p4 only support 48-bit timestamp, so the timestamp will be truncated to 48-bit.
+     * (in nanoseconds, SimulationNow()) and the recorded start timestamp of the
+     * switch. Notice the p4 only support 48-bit timestamp, so the timestamp will be
+     * truncated to 48-bit.
      *
      * @return The elapsed time in nanoseconds as a 64-bit unsigned integer.
      */
     uint64_t GetTimeStamp();
+
+    /**
+     * @brief The current simulation time of this switch
+     *
+     * The switch reads the simulation clock through this function. A runtime
+     * call runs outside the simulation (GetRuntimeCallSwitch()). A simulator with
+     * a clock per thread (Unison for ns-3) has none for it: then it gets the time
+     * at which the switch last read the clock, for the commands of
+     * ExecuteCliCommands() the time of the event that runs them. Any other
+     * simulator has one clock, which the runtime call reads.
+     *
+     * @return the simulation time
+     */
+    Time SimulationNow();
+
+    /**
+     * @brief The switch whose runtime call this thread runs
+     *
+     * A runtime call (Thrift: the runtime CLI or a controller) runs in a thread
+     * of BMv2's Thrift server, outside the simulation. It must not schedule or
+     * cancel events, and it reads the time through SimulationNow(): a parallel
+     * simulator (Unison for ns-3) has no clock and no events for that thread. The
+     * switch's events, in turn, may run in any thread of a parallel simulator.
+     *
+     * @return the switch, or nullptr outside a runtime call
+     */
+    static P4SwitchCore* GetRuntimeCallSwitch();
 
     // === override ===
     /**
@@ -466,8 +494,9 @@ class P4SwitchCore : public bm::Switch
      * has left. Until then the packets in the switch go on with the old program,
      * and the frames that arrive wait; after the swap they enter the pipeline in
      * their order, with the new program. simple_switch also takes no new packet
-     * during a swap. A swap asked for by the runtime CLI, from the Thrift server's
-     * thread, takes place in the simulation, at the next packet event of the switch.
+     * during a swap. A swap asked for in a runtime call, outside the simulation
+     * (GetRuntimeCallSwitch()), takes place in the simulation, at the next packet
+     * event of the switch.
      *
      * @return SUCCESS if the swap is done or waits, otherwise the BMv2 error
      *         (CONFIG_SWAP_DISABLED, NO_ONGOING_SWAP)
@@ -1039,6 +1068,8 @@ class P4SwitchCore : public bm::Switch
     bool m_queuesStarted{false};        //!< StartQueueScheduler() has run
     uint64_t m_packetId{0};             //!< Packet ID
     uint64_t m_startTimestamp;          //!< Start time of the switch
+    std::atomic<int64_t> m_clock{0};    //!< SimulationNow() last read, in time steps
+    bool m_threadClocks{false};         //!< the simulator has a clock per thread
     bm::TargetParserBasic* m_argParser; //!< Structure of parsers
     std::unique_ptr<MirroringSessions> m_mirroringSessions; //!< Mirroring sessions
 
@@ -1129,7 +1160,6 @@ class P4SwitchCore : public bm::Switch
 
     std::atomic<bool> m_newConfigLoaded{false}; //!< load_new_config() succeeded, no swap since
     std::atomic<bool> m_swapPending{false};     //!< swap_configs() waits for the switch to empty
-    std::thread::id m_simulationThread;         //!< the thread that runs the simulation
     std::deque<HeldFrame> m_heldFrames;         //!< frames that arrived while a swap waited
     EventId m_swapEvent;                        //!< the pending TrySwap()
 

@@ -186,7 +186,9 @@ Scope and Limitations
   of Unison for |ns3|) keeps its systems in step only through point-to-point
   links.  A switched-Ethernet link between nodes of two systems stops the
   simulation when its devices are initialized (``doc/switch.md``); connect the
-  systems with P4 point-to-point links.
+  systems with P4 point-to-point links.  With Unison, a runtime call through
+  Thrift reads the time at which the switch last read the clock, since Unison
+  has no clock for the thread of the Thrift server.
 
 ``doc/TODO.md`` in the module lists the open items.
 
@@ -468,7 +470,7 @@ Troubleshooting
 Validation
 **********
 
-The module has 24 test suites with 332 test cases, from unit tests of
+The module has 24 test suites with 336 test cases, from unit tests of
 single classes to packet tests that send frames through a switch and check the
 frames that leave it (``p4-packet``, with test files in the format of p4c's
 STF).  Among them:

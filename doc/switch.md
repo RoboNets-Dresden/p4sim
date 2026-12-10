@@ -49,6 +49,17 @@ frames into the past of their receiver. Unison's automatic partition
 different systems; connect the parts of a parallel simulation with P4
 point-to-point links (`P4PointToPointHelper`) instead.
 
+Unison runs the systems in several threads of one process, the switches of
+different systems at the same time. A runtime call (Thrift: the runtime CLI, or
+a controller of your own) runs in a thread of BMv2's Thrift server, for which
+Unison has no clock and no events. There `get_time_elapsed` and
+`get_time_since_epoch` report the time at which the switch last read the clock:
+for the commands of `ExecuteCliCommands()`, and a flow table that the CLI loads,
+the time of the event that runs them. With any other simulator they read the
+simulation clock. A swap asked for in a runtime call takes place in the
+simulation, at the next packet event of the switch, as always; the switches
+start their Thrift servers one at a time.
+
 ## Pipeline and queues of the switch
 
 On v1model and PSA, a frame that arrives on a port enters the input buffer of

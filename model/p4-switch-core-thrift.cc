@@ -11,7 +11,9 @@
 // handlers keep a plain pointer to the switch. So every service of a switch is
 // registered behind a processor that runs a call only while the switch is
 // alive, under one lock; a switch stops its services under the same lock
-// before it is destroyed, and a call that runs then finishes first.
+// before it is destroyed, and a call that runs then finishes first. The
+// processor also marks the call in its thread, which is outside the simulation
+// (P4SwitchCore::GetRuntimeCallSwitch()).
 
 #include "ns3/log.h"
 #include "ns3/p4-switch-core.h"
@@ -73,16 +75,45 @@ LiveSwitches()
 /// The ID of the next switch that starts its Thrift services (under ThriftMutex())
 uint64_t g_nextThriftId = 1;
 
+/// The switch whose call this thread runs (P4SwitchCore::GetRuntimeCallSwitch())
+thread_local P4SwitchCore* g_runtimeCallSwitch = nullptr;
+
+/// Marks the call of a switch in this thread, while it exists
+class RuntimeCallScope
+{
+  public:
+    explicit RuntimeCallScope(P4SwitchCore* core)
+        : m_previous(g_runtimeCallSwitch)
+    {
+        g_runtimeCallSwitch = core;
+    }
+
+    ~RuntimeCallScope()
+    {
+        g_runtimeCallSwitch = m_previous;
+    }
+
+    RuntimeCallScope(const RuntimeCallScope&) = delete;
+    RuntimeCallScope& operator=(const RuntimeCallScope&) = delete;
+
+  private:
+    P4SwitchCore* m_previous; ///< the switch marked before
+};
+
 /// A Thrift processor that runs a call only while its switch is alive
 class GuardedProcessor : public apache::thrift::TProcessor
 {
   public:
     /**
      * \param processor the processor of the service
+     * \param core the switch
      * \param id the ID of the switch
      */
-    GuardedProcessor(std::shared_ptr<apache::thrift::TProcessor> processor, uint64_t id)
+    GuardedProcessor(std::shared_ptr<apache::thrift::TProcessor> processor,
+                     P4SwitchCore* core,
+                     uint64_t id)
         : m_processor(std::move(processor)),
+          m_core(core),
           m_id(id)
     {
     }
@@ -96,6 +127,7 @@ class GuardedProcessor : public apache::thrift::TProcessor
         {
             return ReplyDestroyed(in, out);
         }
+        RuntimeCallScope call(m_core);
         return m_processor->process(in, out, connectionContext);
     }
 
@@ -128,10 +160,17 @@ class GuardedProcessor : public apache::thrift::TProcessor
     }
 
     std::shared_ptr<apache::thrift::TProcessor> m_processor; ///< the processor of the service
+    P4SwitchCore* m_core;                                    ///< the switch
     uint64_t m_id;                                           ///< the ID of the switch
 };
 
 } // namespace
+
+P4SwitchCore*
+P4SwitchCore::GetRuntimeCallSwitch()
+{
+    return g_runtimeCallSwitch;
+}
 
 void
 P4SwitchCore::GuardThriftServices()
@@ -169,7 +208,7 @@ P4SwitchCore::AddThriftService(const std::string& name,
     NS_LOG_FUNCTION(this << name);
     bm_runtime::processor_->registerProcessor(
         name,
-        std::make_shared<GuardedProcessor>(std::move(processor), m_thriftId));
+        std::make_shared<GuardedProcessor>(std::move(processor), this, m_thriftId));
 }
 
 void

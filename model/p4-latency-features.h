@@ -150,6 +150,16 @@ class LatencyFeatureCollector
     /// \return whether BMv2 sends the events (built with BM_ELOG_ON)
     static bool EventsAvailable();
 
+    /**
+     * Register the observer of BMv2's pipeline events that the collectors use,
+     * once per process. BMv2 keeps one list of observers for all switches and
+     * reads it at every pipeline event: register before the switches run
+     * packets, which a parallel simulator does in several threads. A switch
+     * registers it when it loads a program for a target profile that needs the
+     * features; a collector registers it too, if nothing did.
+     */
+    static void RegisterObserver();
+
     LatencyFeatureCollector(const LatencyFeatureCollector&) = delete;
     LatencyFeatureCollector& operator=(const LatencyFeatureCollector&) = delete;
 

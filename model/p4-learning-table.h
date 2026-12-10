@@ -144,10 +144,20 @@ class P4LearningTable
     /// (Re)start the aging of an entry
     void StartAging(const std::string& key, Entry& entry);
 
+    /**
+     * Cancel the aging of an entry that the table forgets. A runtime call runs
+     * outside the simulation (P4SwitchCore::GetRuntimeCallSwitch()) and must not
+     * use the simulator: then the next digest or the destructor cancels it, and
+     * until then Age() finds the key gone, or refreshed.
+     * \param expiry the aging
+     */
+    void CancelExpiry(const EventId& expiry);
+
     P4SwitchCore& m_core;                   ///< the switch
     Config m_config;                        ///< the table and the limits
     std::map<std::string, Entry> m_entries; ///< by key
     std::vector<EventId> m_pending;         ///< digests on their way (control-plane path)
+    std::vector<EventId> m_staleExpiries;   ///< see CancelExpiry()
     uint64_t m_evictions{0};                ///< see GetNEvictions()
     uint64_t m_rejected{0};                 ///< see GetNRejected()
 };

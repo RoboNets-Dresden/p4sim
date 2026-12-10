@@ -55,7 +55,8 @@ Unison's automatic partition (`MtpInterface::Enable()`) does not see the ports
 of a P4 switch: it sees one channel for all bridge ports, which joins the whole
 network into one system, and only port 0 of a switch with switched-Ethernet
 ports, which stops the simulation. In an ns-3 of Unison configured with
-`--enable-mtp`, `P4MtpHelper` partitions a P4sim network by its ports: the ends
+`--enable-mtp` ([installation.md](installation.md#several-threads-unison-for-ns-3)),
+`P4MtpHelper` partitions a P4sim network by its ports: the ends
 of a switched-Ethernet link, a CSMA link or another link that is not point to
 point are in one system, and a point-to-point link with a delay (of at least
 the `minLookahead` argument) connects two systems.

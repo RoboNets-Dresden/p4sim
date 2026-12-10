@@ -201,7 +201,7 @@ A program swap empties the tables: the learning table forgets its entries and
 learns them again from the next frames. So does the control plane (runtime API,
 runtime CLI, `P4Controller`): a learned entry it deletes, or all of them when it
 clears the table or resets the switch, no longer counts, and its key is learned
-again. A call of the runtime CLI runs in a thread of BMv2's Thrift server while
+again. A call of the runtime CLI runs in a thread of the Thrift server while
 the simulation runs: the learning table takes it under a lock, and the
 simulation erases the entries at the table's next event.
 

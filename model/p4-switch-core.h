@@ -462,8 +462,10 @@ class P4SwitchCore : public bm::Switch
      * A runtime call (Thrift: the runtime CLI or a controller) runs in a thread
      * of BMv2's Thrift server, outside the simulation. With a simulator that has
      * a clock per thread (HasThreadClocks()), it must not schedule or cancel
-     * events, and it reads the time through SimulationNow(). The switch's events,
-     * in turn, may run in any thread of a parallel simulator.
+     * events, and it reads the time through SimulationNow(). With any other
+     * simulator, it must not schedule or cancel events either: they are not
+     * safe from another thread. The switch's events, in turn, may run in any
+     * thread of a parallel simulator.
      *
      * @return the switch, or nullptr outside a runtime call
      */

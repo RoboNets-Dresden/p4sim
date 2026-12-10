@@ -1469,11 +1469,16 @@ class LearningSwapTestCase : public TestCase
  * table (cut-through reference: 4 entries, replace the oldest, data plane)
  * forgets them, so they no longer count and their keys are learned again.
  * Host 0 sends from S1 ... S4, which fill the table, then at 5 ms the runtime
- * API (as P4Controller uses it):
+ * API (as P4Controller uses it), or the runtime CLI:
  * - clears the table, or resets the switch: then S4, known before, and S5 are
  *   learned without an eviction;
  * - deletes S2's entry: then S5 takes the free entry without an eviction, and
  *   S2 is learned again and replaces S1.
+ * Right after the removal, the table no longer holds S2. The runtime API runs
+ * in the simulation, where the table erases the entries at once; the calls of
+ * the runtime CLI run in a thread of the Thrift server, where the table only
+ * marks them, and erases them at its next event, the digest of the frame at
+ * 6 ms. The results are the same.
  */
 class LearningControlPlaneRemovalTestCase : public TestCase
 {
@@ -1481,23 +1486,30 @@ class LearningControlPlaneRemovalTestCase : public TestCase
     /// What the control plane does
     enum class Mode
     {
-        CLEAR,  ///< ClearFlowTableEntries()
-        RESET,  ///< ResetState()
-        DELETE, ///< DeleteFlowEntry() of S2
+        CLEAR,  ///< ClearFlowTableEntries(), or table_clear
+        RESET,  ///< ResetState(), or reset_state
+        DELETE, ///< DeleteFlowEntry() of S2, or table_delete
     };
 
-    explicit LearningControlPlaneRemovalTestCase(Mode mode)
-        : TestCase(std::string("Learning table: forgets what the control plane ") +
+    /**
+     * \param mode what the control plane does
+     * \param cli whether it does it through the runtime CLI, not the runtime API
+     */
+    LearningControlPlaneRemovalTestCase(Mode mode, bool cli)
+        : TestCase(std::string("Learning table: forgets what the ") +
+                   (cli ? "runtime CLI " : "control plane ") +
                    (mode == Mode::CLEAR   ? "clears"
                     : mode == Mode::RESET ? "resets"
                                           : "deletes") +
                    ", and learns it again"),
-          m_mode(mode)
+          m_mode(mode),
+          m_cli(cli)
     {
     }
 
   private:
     Mode m_mode; ///< see Mode
+    bool m_cli;  ///< whether the runtime CLI removes the entries
 
     void DoRun() override
     {
@@ -1528,11 +1540,35 @@ class LearningControlPlaneRemovalTestCase : public TestCase
         }
         uint32_t beforeRemoval = 0;
         uint32_t afterRemoval = 0;
+        bool s2AfterRemoval = true;
         int removed = -1;
+        const std::string commands = CreateTempDirFilename("removal.txt");
         Simulator::Schedule(MilliSeconds(5), [&]() {
             beforeRemoval = table->GetNEntries();
             P4RuntimeApi api(*core);
-            if (m_mode == Mode::CLEAR)
+            bm::MatchTable::Entry entry;
+            std::vector<bm::MatchKeyParam> match = {
+                bm::MatchKeyParam(bm::MatchKeyParam::Type::EXACT, key(source(2)))};
+            const bool found = api.GetEntryFromKey(dmac, match, &entry) == 0;
+            if (m_cli)
+            {
+                std::ofstream file(commands);
+                if (m_mode == Mode::CLEAR)
+                {
+                    file << "table_clear " << dmac << "\n";
+                }
+                else if (m_mode == Mode::RESET)
+                {
+                    file << "reset_state\n";
+                }
+                else
+                {
+                    file << "table_delete " << dmac << " " << entry.handle << "\n";
+                }
+                file.close();
+                removed = found ? core->ExecuteCliCommands(commands) : -1;
+            }
+            else if (m_mode == Mode::CLEAR)
             {
                 removed = api.ClearFlowTableEntries(dmac, false);
             }
@@ -1540,17 +1576,13 @@ class LearningControlPlaneRemovalTestCase : public TestCase
             {
                 removed = api.ResetState();
             }
-            else
+            else if (found)
             {
-                bm::MatchTable::Entry entry;
-                std::vector<bm::MatchKeyParam> match = {
-                    bm::MatchKeyParam(bm::MatchKeyParam::Type::EXACT, key(source(2)))};
-                if (api.GetEntryFromKey(dmac, match, &entry) == 0)
-                {
-                    removed = api.DeleteFlowEntry(dmac, entry.handle);
-                }
+                removed = api.DeleteFlowEntry(dmac, entry.handle);
             }
             afterRemoval = table->GetNEntries();
+            std::vector<std::string> params;
+            s2AfterRemoval = table->Lookup(key(source(2)), &params);
         });
         const bool deleteOne = m_mode == Mode::DELETE;
         // Cleared: a known key, then a new one; one deleted: a new key, then the deleted one
@@ -1580,8 +1612,9 @@ class LearningControlPlaneRemovalTestCase : public TestCase
         const uint32_t expectedEntries = deleteOne ? 4 : 2;
         const uint64_t expectedEvictions = deleteOne ? 1 : 0;
         NS_TEST_EXPECT_MSG_EQ(beforeRemoval, 4, "S1 ... S4 were not learned");
-        NS_TEST_EXPECT_MSG_EQ(removed, 0, "The runtime API call failed");
+        NS_TEST_EXPECT_MSG_EQ(removed, 0, "The removal failed");
         NS_TEST_EXPECT_MSG_EQ(afterRemoval, expectedAfterRemoval, "Entries after the removal");
+        NS_TEST_EXPECT_MSG_EQ(s2AfterRemoval, false, "S2 right after the removal");
         NS_TEST_EXPECT_MSG_EQ((held == expected), true, "The entries the table holds");
         NS_TEST_EXPECT_MSG_EQ(table->GetNEntries(), expectedEntries, "GetNEntries()");
         NS_TEST_EXPECT_MSG_EQ(table->GetNEvictions(), expectedEvictions, "GetNEvictions()");
@@ -1690,7 +1723,7 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
 
 /**
  * \ingroup p4sim-tests
- * The calls of the runtime CLI run in a thread of BMv2's Thrift server, outside
+ * The calls of the runtime CLI run in a thread of the Thrift server, outside
  * the simulation, which usually keeps running. They must not schedule or cancel
  * events: a simulator with a clock per thread (Unison for ns-3) has no events
  * for that thread, and the default simulator's events are not safe from another
@@ -2354,7 +2387,10 @@ static class P4LatencyTestSuite : public TestSuite
                           LearningControlPlaneRemovalTestCase::Mode::RESET,
                           LearningControlPlaneRemovalTestCase::Mode::DELETE})
         {
-            AddTestCase(new LearningControlPlaneRemovalTestCase(mode), P4SIM_TEST_QUICK);
+            for (bool cli : {false, true})
+            {
+                AddTestCase(new LearningControlPlaneRemovalTestCase(mode, cli), P4SIM_TEST_QUICK);
+            }
         }
         AddTestCase(new P4RuntimeCallTestCase(true), P4SIM_TEST_QUICK);
         AddTestCase(new P4RuntimeCallTestCase(false), P4SIM_TEST_QUICK);

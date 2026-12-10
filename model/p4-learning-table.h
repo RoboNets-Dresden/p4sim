@@ -36,7 +36,7 @@ class P4SwitchCore;
  * control-plane path, the control-plane delay later.
  *
  * A runtime call (P4SwitchCore::GetRuntimeCallSwitch()) runs in a thread of
- * BMv2's Thrift server while the simulation runs. The table takes its calls
+ * the Thrift server while the simulation runs. The table takes its calls
  * under a lock, which a call that removes entries from BMv2 holds across the
  * removal (LockControlPlane()). A runtime call only marks the entries that the
  * table forgets, and the simulation erases them and cancels their aging at the

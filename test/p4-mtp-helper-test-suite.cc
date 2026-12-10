@@ -264,24 +264,42 @@ class P4MtpMisuseTestCase : public TestCase
   public:
     /// \param misuse how Partition() is called
     explicit P4MtpMisuseTestCase(Misuse misuse)
-        : TestCase(Name(misuse)),
+        : TestCase(std::string("Partition() ") + Text(misuse).how +
+                   " ends the simulation with its message"),
           m_misuse(misuse)
     {
     }
 
   private:
-    /**
-     * \param misuse how Partition() is called
-     * \return the name of the test case
-     */
-    static std::string Name(Misuse misuse)
+    /// How Partition() is called, and the message that ends the simulation
+    struct MisuseText
     {
-        const char* how[] = {"without Enable()",
-                             "a second time",
-                             "in an event at 0 s",
-                             "in an event at 1 ms"};
-        return std::string("Partition() ") + how[static_cast<int>(misuse)] +
-               " ends the simulation with its message";
+        const char* how;     ///< for the name of the test case
+        const char* message; ///< part of the message
+    };
+
+    /**
+     * A switch with a case for each Misuse, so that the compiler warns about a
+     * new one without its text
+     *
+     * \param misuse how Partition() is called
+     * \return its text
+     */
+    static MisuseText Text(Misuse misuse)
+    {
+        switch (misuse)
+        {
+        case Misuse::NO_ENABLE:
+            return {"without Enable()", "Call P4MtpHelper::Enable() first"};
+        case Misuse::TWICE:
+            return {"a second time", "the network is partitioned already"};
+        case Misuse::AT_START:
+            return {"in an event at 0 s", "the simulation has started"};
+        case Misuse::DURING_RUN:
+            return {"in an event at 1 ms", "the simulation has started"};
+        }
+        NS_ABORT_MSG("Unknown Misuse " << static_cast<int>(misuse));
+        return {};
     }
 
     void DoRun() override
@@ -316,12 +334,8 @@ class P4MtpMisuseTestCase : public TestCase
                 break;
             }
         });
-        const char* message[] = {"Call P4MtpHelper::Enable() first",
-                                 "the network is partitioned already",
-                                 "the simulation has started",
-                                 "the simulation has started"};
         NS_TEST_EXPECT_MSG_EQ(result.aborted, true, "The simulation did not end");
-        NS_TEST_EXPECT_MSG_NE(result.output.find(message[static_cast<int>(misuse)]),
+        NS_TEST_EXPECT_MSG_NE(result.output.find(Text(misuse).message),
                               std::string::npos,
                               "Unexpected message: " << result.output);
         const bool marked = result.output.find("MARK") != std::string::npos;

@@ -49,7 +49,8 @@ through the delay of the point-to-point links between them. It does not know a
 `SwitchedEthernetChannel`: a switched-Ethernet link between nodes of two systems
 stops the simulation when its devices are initialized, instead of delivering
 frames into the past of their receiver. Connect the parts of a parallel
-simulation with P4 point-to-point links (`P4PointToPointHelper`).
+simulation with P4 point-to-point links (`P4PointToPointHelper`), or with Unison
+let `P4MtpHelper` cut switched-Ethernet links (below).
 
 Unison's automatic partition (`MtpInterface::Enable()`) does not see the ports
 of a P4 switch: it sees one channel for all bridge ports, which joins the whole
@@ -57,9 +58,9 @@ network into one system, and only port 0 of a switch with switched-Ethernet
 ports, which stops the simulation. In an ns-3 of Unison configured with
 `--enable-mtp` ([installation.md](installation.md#several-threads-unison-for-ns-3)),
 `P4MtpHelper` partitions a P4sim network by its ports: the ends
-of a switched-Ethernet link, a CSMA link or another link that is not point to
-point are in one system, and a point-to-point link with a delay (of at least
-the `minLookahead` argument) connects two systems.
+of a CSMA link or another link that is not point to point are in one system, and
+by default those of a switched-Ethernet link; a point-to-point link with a delay
+(of at least the `minLookahead` argument) connects two systems.
 
 ```cpp
 #include "ns3/p4-mtp-helper.h"
@@ -77,6 +78,18 @@ does each node of a network of P4 point-to-point links. The more systems and the
 longer the delays between them, the less the threads wait for each other; a
 network of one system gains nothing. Callbacks that a `P4Controller` gets from
 switches of different systems run in different threads at once.
+
+`P4MtpHelper::Partition(minLookahead, P4MtpHelper::P2P_AND_ETHERNET_LINKS)` lets
+a switched-Ethernet link with a delay (of at least `minLookahead`) connect two
+systems too. A frame changes only the side of the channel that sends it, so the
+two ends can run in two threads; detaching a device from such a link
+(`SwitchedEthernetChannel::Detach()`) stops the simulation. Unison computes how
+far a system may run ahead of the others only from the point-to-point devices of
+its nodes, so `Partition()` adds a `SimpleNetDevice` in point-to-point mode to
+each end of a link that it cuts, on a `SimpleChannel` with the delay of the
+link; they never send, and come after the other devices of their nodes. With `Partition(MicroSeconds(5), P4MtpHelper::P2P_AND_ETHERNET_LINKS)`,
+for instance, links of 5 us between switches connect systems, and hosts on links
+of 1 us stay in the system of their switch.
 
 Unison runs the systems in several threads of one process, the switches of
 different systems at the same time. A runtime call (Thrift: the runtime CLI, or

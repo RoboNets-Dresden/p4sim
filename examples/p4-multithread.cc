@@ -21,15 +21,19 @@
  * P4MtpHelper::Partition() makes each switch with its hosts a system, and Unison
  * runs the systems in --threads threads, which may be as far apart in simulation
  * time as the delay of the links between them. Host i sends --packets UDP packets
- * to host i + hosts/2, across the middle of the line.
+ * to host i + hosts/2, across the middle of the line. With --ethernet, the links
+ * between the switches are switched-Ethernet links of 10 us, which
+ * P4MtpHelper::Partition(MicroSeconds(10), P4MtpHelper::P2P_AND_ETHERNET_LINKS)
+ * cuts; the hosts' links of 1 us keep the hosts in the systems of their switches.
  *
  *   ./ns3 run "p4-multithread --threads=0"                  # ns-3's default simulator
  *   ./ns3 run "p4-multithread --threads=4"                  # Unison, 4 threads
  *   ./ns3 run "p4-multithread --threads=4 --packets=20000"  # long enough to time
+ *   ./ns3 run "p4-multithread --threads=4 --ethernet"       # switched Ethernet between switches
  *
- * Every run receives the same packets at the same times (the sum of their arrival
- * times is printed); the wall-clock time shows the speed-up. The flow tables are
- * written into p4-multithread-files/ in the working directory.
+ * Every run with the same links receives the same packets at the same times (the
+ * sum of their arrival times is printed); the wall-clock time shows the speed-up.
+ * The flow tables are written into p4-multithread-files/ in the working directory.
  */
 
 #include "example-check.h"
@@ -43,6 +47,7 @@
 #include "ns3/p4-mtp-helper.h"
 #include "ns3/p4-p2p-helper.h"
 #include "ns3/p4-switch-net-device.h"
+#include "ns3/switched-ethernet-channel.h"
 #include "ns3/switched-ethernet-helper.h"
 
 #include <chrono>
@@ -83,12 +88,16 @@ main(int argc, char* argv[])
     uint32_t nSwitches = 4;
     uint32_t hostsPerSwitch = 2;
     uint32_t packets = 1000;
+    bool ethernet = false;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("threads", "Threads of Unison; 0 for ns-3's default simulator", threads);
     cmd.AddValue("switches", "Switches in the line, at least 2", nSwitches);
     cmd.AddValue("hostsPerSwitch", "Hosts on each switch", hostsPerSwitch);
     cmd.AddValue("packets", "UDP packets that each host sends", packets);
+    cmd.AddValue("ethernet",
+                 "Switched-Ethernet links between the switches instead of P4 point-to-point ones",
+                 ethernet);
     cmd.Parse(argc, argv);
     const uint32_t nHosts = nSwitches * hostsPerSwitch;
     NS_ABORT_MSG_IF(nSwitches < 2 || hostsPerSwitch < 1 || nHosts > 254,
@@ -125,7 +134,8 @@ main(int argc, char* argv[])
         }
     }
 
-    // 3. P4 point-to-point links between neighbors, on the next ports of both
+    // 3. Links of 10 us between neighbors, on the next ports of both: P4 point to
+    //    point, or with --ethernet switched Ethernet
     std::vector<uint32_t> leftPort(nSwitches);
     std::vector<uint32_t> rightPort(nSwitches);
     P4PointToPointHelper p2p;
@@ -133,10 +143,19 @@ main(int argc, char* argv[])
     p2p.SetChannelAttribute("Delay", StringValue("10us"));
     for (uint32_t s = 0; s + 1 < nSwitches; s++)
     {
-        NetDeviceContainer link = p2p.Install(switches.Get(s), switches.Get(s + 1));
         rightPort[s] = sw[s]->GetNPorts();
-        sw[s]->AddBridgePort(link.Get(0));
         leftPort[s + 1] = sw[s + 1]->GetNPorts();
+        if (ethernet)
+        {
+            Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+            channel->SetAttribute("DataRate", StringValue("10Gbps"));
+            channel->SetAttribute("Delay", StringValue("10us"));
+            sw[s]->Attach(channel);
+            sw[s + 1]->Attach(channel);
+            continue;
+        }
+        NetDeviceContainer link = p2p.Install(switches.Get(s), switches.Get(s + 1));
+        sw[s]->AddBridgePort(link.Get(0));
         sw[s + 1]->AddBridgePort(link.Get(1));
     }
 
@@ -195,9 +214,17 @@ main(int argc, char* argv[])
     }
     Simulator::Stop(start + interval * packets + MilliSeconds(1));
 
-    // 7. Each switch with its hosts becomes a system, right before the run
+    // 7. Each switch with its hosts becomes a system, right before the run. With
+    //    --ethernet, the switched-Ethernet links of 10 us connect systems, and
+    //    the hosts' links of 1 us do not
     const auto wallStart = std::chrono::steady_clock::now();
-    const uint32_t systems = threads > 0 ? P4MtpHelper::Partition() : 1;
+    uint32_t systems = 1;
+    if (threads > 0)
+    {
+        systems =
+            ethernet ? P4MtpHelper::Partition(MicroSeconds(10), P4MtpHelper::P2P_AND_ETHERNET_LINKS)
+                     : P4MtpHelper::Partition();
+    }
     Simulator::Run();
     const double wall =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
@@ -212,7 +239,8 @@ main(int argc, char* argv[])
     }
     const uint64_t sent = static_cast<uint64_t>(packets) * nHosts;
     std::cout << nSwitches << " switches, " << nHosts << " hosts, " << nHosts << " flows of "
-              << packets << " packets\n"
+              << packets << " packets, " << (ethernet ? "switched-Ethernet" : "P4 point-to-point")
+              << " links between the switches\n"
               << "simulator: "
               << (threads > 0 ? "Unison, " + std::to_string(threads) + " threads, " +
                                     std::to_string(systems) + " systems"

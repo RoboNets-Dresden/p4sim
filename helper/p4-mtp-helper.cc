@@ -9,6 +9,8 @@
 #include "ns3/p4-mtp-helper.h"
 
 #include "ns3/abort.h"
+#include "ns3/boolean.h"
+#include "ns3/channel-list.h"
 #include "ns3/channel.h"
 #include "ns3/global-value.h"
 #include "ns3/log.h"
@@ -18,6 +20,8 @@
 #include "ns3/node-list.h"
 #include "ns3/object-factory.h"
 #include "ns3/p4-switch-net-device.h"
+#include "ns3/simple-channel.h"
+#include "ns3/simple-net-device.h"
 #include "ns3/simulator-impl.h"
 #include "ns3/simulator.h"
 #include "ns3/string.h"
@@ -43,19 +47,40 @@ uint32_t g_threads = 0;
 bool g_partitioned = false;
 
 /**
+ * Whether a link with this delay can connect two systems
+ * \param delay the delay of the link
+ * \param minLookahead the shortest delay that connects two systems
+ * \return whether it can
+ */
+bool
+LongEnough(Time delay, Time minLookahead)
+{
+    return delay.IsStrictlyPositive() && delay >= minLookahead;
+}
+
+/**
  * Whether the link of \p device can connect two systems. Unison keeps the
  * systems in step only through point-to-point links and their Delay attribute
- * (LogicalProcess::CalculateLookAhead()); both ends of a switched-Ethernet link
- * change the state of its channel.
+ * (LogicalProcess::CalculateLookAhead()); Partition() makes it see a
+ * switched-Ethernet link that it cuts.
  * \param device a device of the link
  * \param channel its channel
  * \param minLookahead the shortest delay that connects two systems
+ * \param links the links that may connect two systems
  * \return whether the link can connect two systems
  */
 bool
-ConnectsSystems(Ptr<NetDevice> device, Ptr<Channel> channel, Time minLookahead)
+ConnectsSystems(Ptr<NetDevice> device,
+                Ptr<Channel> channel,
+                Time minLookahead,
+                P4MtpHelper::Links links)
 {
-    if (!device->IsPointToPoint() || DynamicCast<SwitchedEthernetChannel>(channel))
+    if (Ptr<SwitchedEthernetChannel> ethernet = DynamicCast<SwitchedEthernetChannel>(channel))
+    {
+        return links == P4MtpHelper::P2P_AND_ETHERNET_LINKS &&
+               LongEnough(ethernet->GetDelay(), minLookahead);
+    }
+    if (!device->IsPointToPoint())
     {
         return false;
     }
@@ -66,7 +91,28 @@ ConnectsSystems(Ptr<NetDevice> device, Ptr<Channel> channel, Time minLookahead)
     }
     TimeValue delay;
     channel->GetAttribute("Delay", delay);
-    return delay.Get().IsStrictlyPositive() && delay.Get() >= minLookahead;
+    return LongEnough(delay.Get(), minLookahead);
+}
+
+/**
+ * Let Unison see a switched-Ethernet link between two systems: a
+ * SimpleNetDevice in point-to-point mode at each end, on a SimpleChannel with
+ * the delay of the link. Unison takes the lookahead of each system, and the
+ * systems whose events it receives, from them; they never send.
+ * \param channel the channel of the link
+ */
+void
+ShowToUnison(Ptr<SwitchedEthernetChannel> channel)
+{
+    Ptr<SimpleChannel> lookahead = CreateObject<SimpleChannel>();
+    lookahead->SetAttribute("Delay", TimeValue(channel->GetDelay()));
+    for (std::size_t i = 0; i < channel->GetNDevices(); i++)
+    {
+        Ptr<SimpleNetDevice> device = CreateObject<SimpleNetDevice>();
+        device->SetAttribute("PointToPointMode", BooleanValue(true));
+        channel->GetDevice(i)->GetNode()->AddDevice(device);
+        device->SetChannel(lookahead);
+    }
 }
 
 /// The sets of nodes that must be in one system, by node ID (union-find)
@@ -132,9 +178,9 @@ P4MtpHelper::Enable(uint32_t threads)
 }
 
 std::vector<uint32_t>
-P4MtpHelper::GetSystems(Time minLookahead)
+P4MtpHelper::GetSystems(Time minLookahead, Links links)
 {
-    NS_LOG_FUNCTION(minLookahead);
+    NS_LOG_FUNCTION(minLookahead << links);
     const NodeContainer nodes = NodeContainer::GetGlobal();
     NodeSets sets(NodeList::GetNNodes());
     for (auto it = nodes.Begin(); it != nodes.End(); ++it)
@@ -150,7 +196,8 @@ P4MtpHelper::GetSystems(Time minLookahead)
                 // has a channel of its own
                 for (uint32_t port = 0; port < sw->GetNPorts(); port++)
                 {
-                    if (Ptr<SwitchedEthernetChannel> channel = sw->GetPortChannel(port))
+                    Ptr<SwitchedEthernetChannel> channel = sw->GetPortChannel(port);
+                    if (channel && !ConnectsSystems(sw, channel, minLookahead, links))
                     {
                         sets.Join(node, channel);
                     }
@@ -158,7 +205,7 @@ P4MtpHelper::GetSystems(Time minLookahead)
                 continue;
             }
             Ptr<Channel> channel = device->GetChannel();
-            if (channel && !ConnectsSystems(device, channel, minLookahead))
+            if (channel && !ConnectsSystems(device, channel, minLookahead, links))
             {
                 sets.Join(node, channel);
             }
@@ -176,9 +223,9 @@ P4MtpHelper::GetSystems(Time minLookahead)
 }
 
 uint32_t
-P4MtpHelper::Partition(Time minLookahead)
+P4MtpHelper::Partition(Time minLookahead, Links links)
 {
-    NS_LOG_FUNCTION(minLookahead);
+    NS_LOG_FUNCTION(minLookahead << links);
     const std::string simulator = Simulator::GetImplementation()->GetInstanceTypeId().GetName();
     NS_ABORT_MSG_IF(g_threads == 0 || simulator != "ns3::MultithreadedSimulatorImpl",
                     "P4MtpHelper::Partition(): the simulator is "
@@ -199,8 +246,39 @@ P4MtpHelper::Partition(Time minLookahead)
                     "P4MtpHelper::Partition(): the simulation has started (now "
                         << Simulator::Now().As(Time::S)
                         << "); call it once, right before Simulator::Run()");
-    const std::vector<uint32_t> systems = GetSystems(minLookahead);
+    const std::vector<uint32_t> systems = GetSystems(minLookahead, links);
     NS_ABORT_MSG_IF(systems.empty(), "P4MtpHelper::Partition(): there are no nodes");
+    // The switched-Ethernet links between systems, before the devices start
+    // (SwitchedEthernetChannel::CheckOneSystem()) and the channel list grows.
+    // Their added devices go to the nodes while all of them are still in
+    // system 0: Node::AddDevice() schedules the start of a device in the
+    // system of its node, and only system 0 exists until below.
+    std::vector<Ptr<SwitchedEthernetChannel>> cut;
+    for (uint32_t i = 0; i < ChannelList::GetNChannels(); i++)
+    {
+        Ptr<SwitchedEthernetChannel> channel =
+            DynamicCast<SwitchedEthernetChannel>(ChannelList::GetChannel(i));
+        if (!channel || channel->GetNDevices() != 2)
+        {
+            continue;
+        }
+        Ptr<NetDevice> a = channel->GetDevice(0);
+        Ptr<NetDevice> b = channel->GetDevice(1);
+        if (a && b && a->GetNode() && b->GetNode() &&
+            systems[a->GetNode()->GetId()] != systems[b->GetNode()->GetId()])
+        {
+            cut.push_back(channel);
+        }
+    }
+    for (const Ptr<SwitchedEthernetChannel>& channel : cut)
+    {
+        ShowToUnison(channel);
+        channel->SetBetweenSystems(true);
+        NS_LOG_INFO("Switched-Ethernet link between nodes "
+                    << channel->GetDevice(0)->GetNode()->GetId() << " and "
+                    << channel->GetDevice(1)->GetNode()->GetId() << ", "
+                    << channel->GetDelay().As(Time::US));
+    }
     for (uint32_t id = 0; id < systems.size(); id++)
     {
         NodeList::GetNode(id)->SetSystemId(systems[id]);

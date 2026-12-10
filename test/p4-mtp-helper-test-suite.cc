@@ -17,11 +17,18 @@
  *   point-to-point link with a delay between the switches connects two systems,
  *   and each node is a system of its own when every link is one; a link without
  *   a delay or below the minimum lookahead, a CSMA link and a switched-Ethernet
- *   link between the switches keep the network in one system.
+ *   link between the switches keep the network in one system. With
+ *   P2P_AND_ETHERNET_LINKS, a switched-Ethernet link connects two systems too,
+ *   unless it has no delay or one below the minimum lookahead.
  * - Partition() without Enable(), a second time, or in an event once
- *   Simulator::Run() has started ends the simulation with its message.
+ *   Simulator::Run() has started ends the simulation with its message, and so
+ *   does detaching a device from a switched-Ethernet link that it cut.
  * - Each host sends a broadcast frame: with Unison and two threads, the hosts
- *   receive the same frames at the same times as with ns-3's default simulator.
+ *   receive the same frames at the same times as with ns-3's default simulator,
+ *   with a P4 point-to-point link between two systems, with a switched-Ethernet
+ *   one, and with every switched-Ethernet link cut between cut-through switches.
+ *   Partition() adds a point-to-point SimpleNetDevice to each end of a cut
+ *   switched-Ethernet link.
  */
 
 #include "run-in-child.h"
@@ -37,6 +44,7 @@
 #include "ns3/switched-ethernet-channel.h"
 #include "ns3/test.h"
 
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -100,10 +108,16 @@ class P4MtpTestCase : public TestCase
      * Build the network
      * \param switchLink the link between the switches
      * \param hostLink the links between a switch and its hosts
-     * \param delay the delay of the links
+     * \param switchDelay the delay of the link between the switches
+     * \param hostDelay the delay of the links to the hosts
+     * \param profile the TargetProfile of the switches, or "" for none
      * \return the network
      */
-    Network Build(Link switchLink, Link hostLink, Time delay)
+    Network Build(Link switchLink,
+                  Link hostLink,
+                  Time switchDelay,
+                  Time hostDelay,
+                  const std::string& profile = "")
     {
         SetDataDir(NS_TEST_SOURCEDIR);
         Network net;
@@ -120,19 +134,23 @@ class P4MtpTestCase : public TestCase
             switches[s]->SetAttribute(
                 "FlowTablePath",
                 StringValue(CreateDataDirFilename("p4src/cut_through/flowtable_3ports.txt")));
+            if (!profile.empty())
+            {
+                switches[s]->SetAttribute("TargetProfile", StringValue(profile));
+            }
             node->AddDevice(switches[s]);
             for (int h = 0; h < 2; h++)
             {
                 Ptr<Node> hostNode = CreateObject<Node>();
                 net.nodes.push_back(hostNode);
-                Ptr<NetDevice> hostDevice = Connect(switches[s], hostNode, hostLink, delay);
+                Ptr<NetDevice> hostDevice = Connect(switches[s], hostNode, hostLink, hostDelay);
                 std::ostringstream address;
                 address << "00:00:00:00:00:0" << (2 * s + h + 1);
                 hostDevice->SetAddress(Mac48Address(address.str().c_str()));
                 net.hosts.push_back(hostDevice);
             }
         }
-        Connect(switches[0], switches[1]->GetNode(), switchLink, delay, switches[1]);
+        Connect(switches[0], switches[1]->GetNode(), switchLink, switchDelay, switches[1]);
         return net;
     }
 
@@ -202,21 +220,27 @@ class P4MtpSystemsTestCase : public P4MtpTestCase
      * \param name what the case checks
      * \param switchLink the link between the switches
      * \param hostLink the links to the hosts
-     * \param delay the delay of the links
-     * \param minLookahead the argument of GetSystems()
+     * \param switchDelay the delay of the link between the switches
+     * \param hostDelay the delay of the links to the hosts
+     * \param minLookahead the first argument of GetSystems()
+     * \param links the second one
      * \param expected the system of each node
      */
     P4MtpSystemsTestCase(const std::string& name,
                          Link switchLink,
                          Link hostLink,
-                         Time delay,
+                         Time switchDelay,
+                         Time hostDelay,
                          Time minLookahead,
+                         P4MtpHelper::Links links,
                          std::vector<uint32_t> expected)
         : P4MtpTestCase("GetSystems: " + name),
           m_switchLink(switchLink),
           m_hostLink(hostLink),
-          m_delay(delay),
+          m_switchDelay(switchDelay),
+          m_hostDelay(hostDelay),
           m_minLookahead(minLookahead),
+          m_links(links),
           m_expected(std::move(expected))
     {
     }
@@ -224,8 +248,8 @@ class P4MtpSystemsTestCase : public P4MtpTestCase
   private:
     void DoRun() override
     {
-        Network net = Build(m_switchLink, m_hostLink, m_delay);
-        std::vector<uint32_t> systems = P4MtpHelper::GetSystems(m_minLookahead);
+        Network net = Build(m_switchLink, m_hostLink, m_switchDelay, m_hostDelay);
+        std::vector<uint32_t> systems = P4MtpHelper::GetSystems(m_minLookahead, m_links);
         for (std::size_t i = 0; i < net.nodes.size(); i++)
         {
             NS_TEST_EXPECT_MSG_EQ(systems.at(net.nodes[i]->GetId()),
@@ -239,8 +263,10 @@ class P4MtpSystemsTestCase : public P4MtpTestCase
 
     Link m_switchLink;                ///< the link between the switches
     Link m_hostLink;                  ///< the links to the hosts
-    Time m_delay;                     ///< the delay of the links
-    Time m_minLookahead;              ///< the argument of GetSystems()
+    Time m_switchDelay;               ///< the delay of the link between the switches
+    Time m_hostDelay;                 ///< the delay of the links to the hosts
+    Time m_minLookahead;              ///< the first argument of GetSystems()
+    P4MtpHelper::Links m_links;       ///< the second one
     std::vector<uint32_t> m_expected; ///< the system of each node
 };
 
@@ -251,12 +277,14 @@ enum class Misuse
     TWICE,      ///< a second time
     AT_START,   ///< in an event at 0 s, once Simulator::Run() has started
     DURING_RUN, ///< in an event at 1 ms
+    DETACH,     ///< then a device detached from a switched-Ethernet link that it cut
 };
 
 /**
  * \ingroup p4sim-tests
  * Partition() without Enable(), a second time, or in an event once
- * Simulator::Run() has started (at 0 s and at 1 ms) ends the simulation with
+ * Simulator::Run() has started (at 0 s and at 1 ms), or detaching a device from
+ * a switched-Ethernet link that it cut, ends the simulation with
  * its message, in a child process
  */
 class P4MtpMisuseTestCase : public TestCase
@@ -297,6 +325,9 @@ class P4MtpMisuseTestCase : public TestCase
             return {"in an event at 0 s", "the simulation has started"};
         case Misuse::DURING_RUN:
             return {"in an event at 1 ms", "the simulation has started"};
+        case Misuse::DETACH:
+            return {"and then a device detached from a switched-Ethernet link that it cut",
+                    "the link connects two systems"};
         }
         NS_ABORT_MSG("Unknown Misuse " << static_cast<int>(misuse));
         return {};
@@ -332,6 +363,23 @@ class P4MtpMisuseTestCase : public TestCase
                                     });
                 Simulator::Run();
                 break;
+            case Misuse::DETACH: {
+                // Two hosts on a switched-Ethernet link, each a system
+                Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+                channel->SetAttribute("Delay", TimeValue(MicroSeconds(1)));
+                for (int i = 0; i < 2; i++)
+                {
+                    Ptr<Node> node = CreateObject<Node>();
+                    Ptr<SwitchedEthernetHostDevice> host =
+                        CreateObject<SwitchedEthernetHostDevice>();
+                    node->AddDevice(host);
+                    host->Attach(channel);
+                }
+                P4MtpHelper::Partition(Time(0), P4MtpHelper::P2P_AND_ETHERNET_LINKS);
+                std::cout << "MARK" << std::endl;
+                channel->Detach(uint32_t{0});
+                break;
+            }
             }
         });
         NS_TEST_EXPECT_MSG_EQ(result.aborted, true, "The simulation did not end");
@@ -348,29 +396,84 @@ class P4MtpMisuseTestCase : public TestCase
     Misuse m_misuse; ///< how Partition() is called
 };
 
+/// The links of a run of P4MtpRunTestCase and the systems they make
+struct RunSetup
+{
+    const char* name;          ///< for the name of the test case
+    Link switchLink;           ///< the link between the switches
+    Time switchDelay;          ///< its delay
+    Time minLookahead;         ///< the first argument of Partition()
+    P4MtpHelper::Links links;  ///< the second one
+    const char* profile;       ///< the TargetProfile of the switches, or ""
+    uint32_t systems;          ///< the systems of the network
+    uint32_t lookaheadDevices; ///< the devices that Partition() adds
+};
+
 /**
  * \ingroup p4sim-tests
  * Hosts 0 to 3 each send a broadcast frame, 10 us apart, over switched-Ethernet
- * links of 1 us and a P4 point-to-point link of 1 us between the switches. With
- * Unison and two threads (in a child process), the network is two systems, and
- * each host receives the frames of the other three at the same times as with
- * ns-3's default simulator.
+ * links of 1 us and a link between the switches. With Unison and two threads
+ * (in a child process), the network is the expected systems, and each host
+ * receives the frames of the other three at the same times as with ns-3's
+ * default simulator. Partition() adds a point-to-point SimpleNetDevice to each
+ * end of a switched-Ethernet link that it cuts, on a channel with its delay.
  */
 class P4MtpRunTestCase : public P4MtpTestCase
 {
   public:
-    P4MtpRunTestCase()
-        : P4MtpTestCase("Two systems in two threads: the same frames at the same times as with "
-                        "the default simulator")
+    /// \param setup the links and the systems they make
+    explicit P4MtpRunTestCase(const RunSetup& setup)
+        : P4MtpTestCase(std::string(setup.name) + ", in two threads: the same frames at the same "
+                                                  "times as with the default simulator"),
+          m_setup(setup)
     {
     }
 
   private:
     /**
+     * The devices that Partition() added to the nodes: point-to-point
+     * SimpleNetDevices, each on a channel with one of \p delays and a second
+     * device, on a node of another system
+     * \param net the network
+     * \param delays the delay of each link between systems
+     * \return the number of such devices
+     */
+    static uint32_t LookaheadDevices(const Network& net, const std::vector<Time>& delays)
+    {
+        uint32_t n = 0;
+        for (const Ptr<Node>& node : net.nodes)
+        {
+            for (uint32_t i = 0; i < node->GetNDevices(); i++)
+            {
+                Ptr<SimpleNetDevice> device = DynamicCast<SimpleNetDevice>(node->GetDevice(i));
+                if (!device || !device->IsPointToPoint())
+                {
+                    continue;
+                }
+                Ptr<Channel> channel = device->GetChannel();
+                if (channel->GetNDevices() != 2)
+                {
+                    continue;
+                }
+                Ptr<NetDevice> other = channel->GetDevice(channel->GetDevice(0) == device ? 1 : 0);
+                TimeValue delay;
+                channel->GetAttribute("Delay", delay);
+                if (other->GetNode()->GetSystemId() != node->GetSystemId() &&
+                    std::find(delays.begin(), delays.end(), delay.Get()) != delays.end())
+                {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /**
      * Build the network, send the frames and run the simulation
      * \param threads the threads of Unison; 0 for ns-3's default simulator
-     * \return the number of systems (1 with the default simulator), then for
-     *         each host its frames and the sum of their arrival times
+     * \return the number of systems (1 with the default simulator), the devices
+     *         that Partition() added, then for each host its frames and the
+     *         sum of their arrival times
      */
     std::string Simulate(uint32_t threads)
     {
@@ -378,7 +481,11 @@ class P4MtpRunTestCase : public P4MtpTestCase
         {
             P4MtpHelper::Enable(threads);
         }
-        Network net = Build(Link::P4_P2P, Link::SWITCHED_ETHERNET, MicroSeconds(1));
+        Network net = Build(m_setup.switchLink,
+                            Link::SWITCHED_ETHERNET,
+                            m_setup.switchDelay,
+                            MicroSeconds(1),
+                            m_setup.profile);
         std::vector<Received> received(net.hosts.size());
         for (std::size_t h = 0; h < net.hosts.size(); h++)
         {
@@ -393,10 +500,11 @@ class P4MtpRunTestCase : public P4MtpTestCase
                 });
         }
         Simulator::Stop(MilliSeconds(1));
-        uint32_t systems = threads > 0 ? P4MtpHelper::Partition() : 1;
-        Simulator::Run();
+        uint32_t systems =
+            threads > 0 ? P4MtpHelper::Partition(m_setup.minLookahead, m_setup.links) : 1;
         std::ostringstream result;
-        result << systems;
+        result << systems << " " << LookaheadDevices(net, {m_setup.switchDelay, MicroSeconds(1)});
+        Simulator::Run();
         for (const Received& r : received)
         {
             result << " " << r.frames << " " << r.timeSum;
@@ -418,10 +526,14 @@ class P4MtpRunTestCase : public P4MtpTestCase
         std::istringstream parallel(child.output.substr(at + 7));
         std::istringstream expected(sequential);
         uint32_t systems = 0;
+        uint32_t devices = 0;
         uint32_t one = 0;
-        parallel >> systems;
-        expected >> one;
-        NS_TEST_EXPECT_MSG_EQ(systems, 2, "Systems of the network");
+        uint32_t none = 0;
+        parallel >> systems >> devices;
+        expected >> one >> none;
+        NS_TEST_EXPECT_MSG_EQ(systems, m_setup.systems, "Systems of the network");
+        NS_TEST_EXPECT_MSG_EQ(devices, m_setup.lookaheadDevices, "Devices that Partition() added");
+        NS_TEST_EXPECT_MSG_EQ(none, 0, "Devices without Partition()");
         for (int h = 0; h < 4; h++)
         {
             uint32_t frames = 0;
@@ -435,6 +547,8 @@ class P4MtpRunTestCase : public P4MtpTestCase
             NS_TEST_EXPECT_MSG_EQ(timeSum, timeSumExpected, "Arrival times of host " << h);
         }
     }
+
+    RunSetup m_setup; ///< the links and the systems they make
 };
 
 /**
@@ -448,19 +562,25 @@ static class P4MtpHelperTestSuite : public TestSuite
         : TestSuite("p4-mtp-helper", TestSuite::Type::UNIT)
     {
         const Time us = MicroSeconds(1);
+        const P4MtpHelper::Links p2p = P4MtpHelper::P2P_LINKS;
+        const P4MtpHelper::Links ethernet = P4MtpHelper::P2P_AND_ETHERNET_LINKS;
         AddTestCase(new P4MtpSystemsTestCase("a switch and its switched-Ethernet hosts are one "
                                              "system, a P4 point-to-point link connects two",
                                              Link::P4_P2P,
                                              Link::SWITCHED_ETHERNET,
                                              us,
+                                             us,
                                              Time(0),
+                                             p2p,
                                              {1, 1, 1, 2, 2, 2}),
                     P4SIM_TEST_QUICK);
         AddTestCase(new P4MtpSystemsTestCase("every link P4 point to point: each node a system",
                                              Link::P4_P2P,
                                              Link::P4_P2P,
                                              us,
+                                             us,
                                              Time(0),
+                                             p2p,
                                              {1, 2, 3, 4, 5, 6}),
                     P4SIM_TEST_QUICK);
         AddTestCase(new P4MtpSystemsTestCase("a P4 point-to-point link below the minimum "
@@ -468,7 +588,9 @@ static class P4MtpHelperTestSuite : public TestSuite
                                              Link::P4_P2P,
                                              Link::SWITCHED_ETHERNET,
                                              us,
+                                             us,
                                              MicroSeconds(2),
+                                             p2p,
                                              {1, 1, 1, 1, 1, 1}),
                     P4SIM_TEST_QUICK);
         AddTestCase(new P4MtpSystemsTestCase("a P4 point-to-point link without a delay keeps its "
@@ -477,28 +599,98 @@ static class P4MtpHelperTestSuite : public TestSuite
                                              Link::SWITCHED_ETHERNET,
                                              Time(0),
                                              Time(0),
+                                             Time(0),
+                                             p2p,
                                              {1, 1, 1, 1, 1, 1}),
                     P4SIM_TEST_QUICK);
         AddTestCase(new P4MtpSystemsTestCase("a CSMA link keeps its nodes in one system",
                                              Link::CSMA,
                                              Link::SWITCHED_ETHERNET,
                                              us,
+                                             us,
                                              Time(0),
+                                             p2p,
                                              {1, 1, 1, 1, 1, 1}),
                     P4SIM_TEST_QUICK);
-        AddTestCase(new P4MtpSystemsTestCase("a switched-Ethernet link between switches keeps "
-                                             "them in one system",
+        AddTestCase(new P4MtpSystemsTestCase("by default, a switched-Ethernet link between "
+                                             "switches keeps them in one system",
                                              Link::SWITCHED_ETHERNET,
                                              Link::SWITCHED_ETHERNET,
                                              us,
+                                             us,
                                              Time(0),
+                                             p2p,
                                              {1, 1, 1, 1, 1, 1}),
                     P4SIM_TEST_QUICK);
-        for (Misuse misuse :
-             {Misuse::NO_ENABLE, Misuse::TWICE, Misuse::AT_START, Misuse::DURING_RUN})
+        AddTestCase(new P4MtpSystemsTestCase("with P2P_AND_ETHERNET_LINKS, every "
+                                             "switched-Ethernet link connects two systems",
+                                             Link::SWITCHED_ETHERNET,
+                                             Link::SWITCHED_ETHERNET,
+                                             us,
+                                             us,
+                                             Time(0),
+                                             ethernet,
+                                             {1, 2, 3, 4, 5, 6}),
+                    P4SIM_TEST_QUICK);
+        AddTestCase(new P4MtpSystemsTestCase("with P2P_AND_ETHERNET_LINKS, switched-Ethernet "
+                                             "links below the minimum lookahead keep their "
+                                             "nodes in one system",
+                                             Link::SWITCHED_ETHERNET,
+                                             Link::SWITCHED_ETHERNET,
+                                             MicroSeconds(2),
+                                             us,
+                                             MicroSeconds(2),
+                                             ethernet,
+                                             {1, 1, 1, 2, 2, 2}),
+                    P4SIM_TEST_QUICK);
+        AddTestCase(new P4MtpSystemsTestCase("with P2P_AND_ETHERNET_LINKS, switched-Ethernet "
+                                             "links without a delay keep their nodes in one "
+                                             "system",
+                                             Link::SWITCHED_ETHERNET,
+                                             Link::SWITCHED_ETHERNET,
+                                             Time(0),
+                                             Time(0),
+                                             Time(0),
+                                             ethernet,
+                                             {1, 1, 1, 1, 1, 1}),
+                    P4SIM_TEST_QUICK);
+        for (Misuse misuse : {Misuse::NO_ENABLE,
+                              Misuse::TWICE,
+                              Misuse::AT_START,
+                              Misuse::DURING_RUN,
+                              Misuse::DETACH})
         {
             AddTestCase(new P4MtpMisuseTestCase(misuse), P4SIM_TEST_QUICK);
         }
-        AddTestCase(new P4MtpRunTestCase(), P4SIM_TEST_QUICK);
+        const RunSetup runs[] = {
+            {"A P4 point-to-point link between two systems",
+             Link::P4_P2P,
+             us,
+             Time(0),
+             p2p,
+             "",
+             2,
+             0},
+            {"A switched-Ethernet link between two systems",
+             Link::SWITCHED_ETHERNET,
+             MicroSeconds(2),
+             MicroSeconds(2),
+             ethernet,
+             "",
+             2,
+             2},
+            {"Cut-through switches, each node a system",
+             Link::SWITCHED_ETHERNET,
+             us,
+             Time(0),
+             ethernet,
+             "cut-through-reference",
+             6,
+             10},
+        };
+        for (const RunSetup& setup : runs)
+        {
+            AddTestCase(new P4MtpRunTestCase(setup), P4SIM_TEST_QUICK);
+        }
     }
 } g_p4MtpHelperTestSuite; ///< the suite

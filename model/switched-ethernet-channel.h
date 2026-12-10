@@ -278,22 +278,26 @@ class SwitchedEthernetChannel : public Channel
      */
     void CheckOneSystem() const;
 
+  private:
+    friend class P4MtpHelper;
+
     /**
      * \brief Let the two devices of this link be on nodes of different systems
      *
-     * For P4MtpHelper::Partition(), which calls this for a link that it cuts
-     * and shows the delay of the link to Unison's multithreaded simulator; on
-     * its own, this only turns off the check of CheckOneSystem(). A frame
+     * Only for P4MtpHelper::Partition(), which calls this for a link that it
+     * cuts, after it has shown the delay of the link to Unison's multithreaded
+     * simulator through a point-to-point device at each end. Without those
+     * devices, Unison would not keep the two systems a delay apart, and a frame
+     * could arrive in the past of its receiver; so this is private. A frame
      * changes only the state of the side of the channel that sends it, so that
      * the two ends can run in two threads at once. Detach() and Reattach()
      * change the state that the other end reads, so on such a link they stop
-     * the simulation.
-     *
-     * \param between whether the link connects two systems
+     * the simulation. The Delay, DataRate and Framing of the link must not
+     * change either: Unison keeps the delay of the added devices, and the other
+     * end reads the rate and the framing.
      */
-    void SetBetweenSystems(bool between);
+    void SetBetweenSystems();
 
-  private:
     /**
      * Stop the simulation if the link connects two systems (SetBetweenSystems())
      * \param call the function that would change the state of a device

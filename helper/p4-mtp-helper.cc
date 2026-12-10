@@ -273,7 +273,7 @@ P4MtpHelper::Partition(Time minLookahead, Links links)
     for (const Ptr<SwitchedEthernetChannel>& channel : cut)
     {
         ShowToUnison(channel);
-        channel->SetBetweenSystems(true);
+        channel->SetBetweenSystems();
         NS_LOG_INFO("Switched-Ethernet link between nodes "
                     << channel->GetDevice(0)->GetNode()->GetId() << " and "
                     << channel->GetDevice(1)->GetNode()->GetId() << ", "

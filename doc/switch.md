@@ -83,7 +83,8 @@ switches of different systems run in different threads at once.
 a switched-Ethernet link with a delay (of at least `minLookahead`) connect two
 systems too. A frame changes only the side of the channel that sends it, so the
 two ends can run in two threads; detaching a device from such a link
-(`SwitchedEthernetChannel::Detach()`) stops the simulation. Unison computes how
+(`SwitchedEthernetChannel::Detach()`) stops the simulation, and its `Delay`,
+`DataRate` and `Framing` must not change once it is cut. Unison computes how
 far a system may run ahead of the others only from the point-to-point devices of
 its nodes, so `Partition()` adds a `SimpleNetDevice` in point-to-point mode to
 each end of a link that it cuts, on a `SimpleChannel` with the delay of the

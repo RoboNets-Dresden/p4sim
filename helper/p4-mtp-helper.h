@@ -43,8 +43,8 @@ namespace ns3
  *   SimpleNetDevice in point-to-point mode to each end of such a link, on a
  *   SimpleChannel with the delay of the link. They never send, and come after
  *   the other devices of their nodes (Node::GetDevice()). Detaching a device
- *   from such a link stops the simulation
- *   (SwitchedEthernetChannel::SetBetweenSystems()).
+ *   from such a link stops the simulation, and its Delay, DataRate and Framing
+ *   must not change afterwards: the two ends run in different threads.
  *
  * \code
  * P4MtpHelper::Enable(8);   // first, before any node is created

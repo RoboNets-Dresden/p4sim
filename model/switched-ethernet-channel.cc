@@ -494,10 +494,10 @@ SwitchedEthernetChannel::GetDelay() const
 }
 
 void
-SwitchedEthernetChannel::SetBetweenSystems(bool between)
+SwitchedEthernetChannel::SetBetweenSystems()
 {
-    NS_LOG_FUNCTION(this << between);
-    m_betweenSystems = between;
+    NS_LOG_FUNCTION(this);
+    m_betweenSystems = true;
 }
 
 void

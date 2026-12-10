@@ -516,7 +516,7 @@ SwitchedEthernetChannel::CheckOneSystem() const
                                    "point-to-point link (P4PointToPointHelper). The "
                                    "automatic partition of Unison for ns-3 "
                                    "(MtpInterface::Enable()) does not see switched-Ethernet "
-                                   "links.");
+                                   "links; P4MtpHelper::Partition() does.");
     }
 }
 

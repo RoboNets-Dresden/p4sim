@@ -131,6 +131,21 @@ endif()
 
 list(APPEND third_party_libs -L/usr/local/lib)
 
+# P4MtpHelper runs a P4sim network with the multithreaded simulator of Unison
+# for ns-3, an option for simulations that need the speed. It is built only in
+# an ns-3 of Unison configured with --enable-mtp (NS3_MTP), and nothing else
+# changes then.
+set(p4sim_mtp_sources)
+set(p4sim_mtp_headers)
+set(p4sim_mtp_libraries)
+set(p4sim_mtp_tests)
+if(NS3_MTP)
+  set(p4sim_mtp_sources helper/p4-mtp-helper.cc)
+  set(p4sim_mtp_headers helper/p4-mtp-helper.h)
+  set(p4sim_mtp_libraries ${libmtp})
+  set(p4sim_mtp_tests test/p4-mtp-helper-test-suite.cc)
+endif()
+
 # Core module construction
 build_lib(
     LIBNAME p4sim
@@ -175,6 +190,7 @@ build_lib(
         model/p4-learning-table.cc
         helper/p4-topology-reader-helper.cc
         helper/p4-p2p-helper.cc
+        ${p4sim_mtp_sources}
     HEADER_FILES # equivalent to headers.source
         utils/p4-queue.h
         utils/p4-queue-scheduler.h
@@ -218,6 +234,7 @@ build_lib(
         helper/p4-topology-reader-helper.h
         helper/p4-p2p-helper.h
         helper/p4-net-builder.h
+        ${p4sim_mtp_headers}
     LIBRARIES_TO_LINK 
         ${libcore} 
         ${libnetwork}  
@@ -226,6 +243,7 @@ build_lib(
         ${libpoint-to-point}
         ${libcsma}
         ${libbridge}
+        ${p4sim_mtp_libraries}
         ${third_party_libs}
     TEST_SOURCES # equivalent to module_test.source
         test/p4-traffic-manager-test-suite.cc
@@ -252,6 +270,7 @@ build_lib(
         test/p4-packet-test-suite.cc
         test/p4-latency-test-suite.cc
         test/p4-queue-scheduler-test-suite.cc
+        ${p4sim_mtp_tests}
 )
 
 # GetP4SimDir() (utils/format-utils.cc) returns the p4sim folder of this build,

@@ -48,10 +48,33 @@ each system (`Node::GetSystemId()`) on its own and keeps the systems in step onl
 through the delay of the point-to-point links between them. It does not know a
 `SwitchedEthernetChannel`: a switched-Ethernet link between nodes of two systems
 stops the simulation when its devices are initialized, instead of delivering
-frames into the past of their receiver. Unison's automatic partition
-(`MtpInterface::Enable()`) puts the ends of switched-Ethernet links into
-different systems; connect the parts of a parallel simulation with P4
-point-to-point links (`P4PointToPointHelper`) instead.
+frames into the past of their receiver. Connect the parts of a parallel
+simulation with P4 point-to-point links (`P4PointToPointHelper`).
+
+Unison's automatic partition (`MtpInterface::Enable()`) does not see the ports
+of a P4 switch: it sees one channel for all bridge ports, which joins the whole
+network into one system, and only port 0 of a switch with switched-Ethernet
+ports, which stops the simulation. In an ns-3 of Unison configured with
+`--enable-mtp`, `P4MtpHelper` partitions a P4sim network by its ports: the ends
+of a switched-Ethernet link, a CSMA link or another link that is not point to
+point are in one system, and a point-to-point link with a delay (of at least
+the `minLookahead` argument) connects two systems.
+
+```cpp
+#include "ns3/p4-mtp-helper.h"
+
+P4MtpHelper::Enable(8);   // first, before any node is created
+// ... the network, the applications, Simulator::Stop() ...
+P4MtpHelper::Partition(); // right before Simulator::Run(); returns the systems
+Simulator::Run();
+```
+
+`P4MtpHelper::GetSystems()` returns the system of each node without changing
+anything. Each switch with its switched-Ethernet hosts becomes a system, and so
+does each node of a network of P4 point-to-point links. The more systems and the
+longer the delays between them, the less the threads wait for each other; a
+network of one system gains nothing. Callbacks that a `P4Controller` gets from
+switches of different systems run in different threads at once.
 
 Unison runs the systems in several threads of one process, the switches of
 different systems at the same time. A runtime call (Thrift: the runtime CLI, or

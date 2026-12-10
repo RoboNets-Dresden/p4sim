@@ -1,0 +1,243 @@
+/*
+ * Copyright (c) 2026 TU Dresden
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Authors: Mingyu Ma <mingyu.ma@tu-dresden.de>
+ */
+
+#include "ns3/p4-mtp-helper.h"
+
+#include "ns3/abort.h"
+#include "ns3/channel.h"
+#include "ns3/global-value.h"
+#include "ns3/log.h"
+#include "ns3/mtp-interface.h"
+#include "ns3/net-device.h"
+#include "ns3/node-container.h"
+#include "ns3/node-list.h"
+#include "ns3/object-factory.h"
+#include "ns3/p4-switch-net-device.h"
+#include "ns3/simulator-impl.h"
+#include "ns3/simulator.h"
+#include "ns3/string.h"
+#include "ns3/switched-ethernet-channel.h"
+
+#include <algorithm>
+#include <map>
+#include <numeric>
+#include <string>
+
+namespace ns3
+{
+
+NS_LOG_COMPONENT_DEFINE("P4MtpHelper");
+
+namespace
+{
+
+/// The threads that P4MtpHelper::Enable() chose; 0 before
+uint32_t g_threads = 0;
+
+/// Whether P4MtpHelper::Partition() ran since P4MtpHelper::Enable()
+bool g_partitioned = false;
+
+/**
+ * Whether the link of \p device can connect two systems. Unison keeps the
+ * systems in step only through point-to-point links and their Delay attribute
+ * (LogicalProcess::CalculateLookAhead()); both ends of a switched-Ethernet link
+ * change the state of its channel.
+ * \param device a device of the link
+ * \param channel its channel
+ * \param minLookahead the shortest delay that connects two systems
+ * \return whether the link can connect two systems
+ */
+bool
+ConnectsSystems(Ptr<NetDevice> device, Ptr<Channel> channel, Time minLookahead)
+{
+    if (!device->IsPointToPoint() || DynamicCast<SwitchedEthernetChannel>(channel))
+    {
+        return false;
+    }
+    TypeId::AttributeInformation info;
+    if (!channel->GetInstanceTypeId().LookupAttributeByName("Delay", &info))
+    {
+        return false;
+    }
+    TimeValue delay;
+    channel->GetAttribute("Delay", delay);
+    return delay.Get().IsStrictlyPositive() && delay.Get() >= minLookahead;
+}
+
+/// The sets of nodes that must be in one system, by node ID (union-find)
+class NodeSets
+{
+  public:
+    /// \param n the number of nodes
+    explicit NodeSets(uint32_t n)
+        : m_parent(n)
+    {
+        std::iota(m_parent.begin(), m_parent.end(), 0);
+    }
+
+    /**
+     * \param id a node ID
+     * \return the smallest node ID of its set
+     */
+    uint32_t Find(uint32_t id)
+    {
+        while (m_parent[id] != id)
+        {
+            m_parent[id] = m_parent[m_parent[id]];
+            id = m_parent[id];
+        }
+        return id;
+    }
+
+    /**
+     * Put \p node and the nodes of the devices on \p channel into one set
+     * \param node a node
+     * \param channel a channel of one of its devices
+     */
+    void Join(Ptr<Node> node, Ptr<Channel> channel)
+    {
+        for (std::size_t i = 0; i < channel->GetNDevices(); i++)
+        {
+            Ptr<NetDevice> device = channel->GetDevice(i);
+            Ptr<Node> other = device ? device->GetNode() : nullptr;
+            if (other)
+            {
+                uint32_t a = Find(node->GetId());
+                uint32_t b = Find(other->GetId());
+                m_parent[std::max(a, b)] = std::min(a, b);
+            }
+        }
+    }
+
+  private:
+    std::vector<uint32_t> m_parent; ///< the parent of each node in its set
+};
+
+} // namespace
+
+void
+P4MtpHelper::Enable(uint32_t threads)
+{
+    NS_LOG_FUNCTION(threads);
+    NS_ABORT_MSG_IF(threads == 0, "P4MtpHelper::Enable(): at least one thread");
+    g_threads = threads;
+    g_partitioned = false;
+    // Unison's manual partition: one system until Partition() knows them all
+    MtpInterface::Enable(threads, 1);
+}
+
+std::vector<uint32_t>
+P4MtpHelper::GetSystems(Time minLookahead)
+{
+    NS_LOG_FUNCTION(minLookahead);
+    const NodeContainer nodes = NodeContainer::GetGlobal();
+    NodeSets sets(NodeList::GetNNodes());
+    for (auto it = nodes.Begin(); it != nodes.End(); ++it)
+    {
+        Ptr<Node> node = *it;
+        for (uint32_t i = 0; i < node->GetNDevices(); i++)
+        {
+            Ptr<NetDevice> device = node->GetDevice(i);
+            if (Ptr<P4SwitchNetDevice> sw = DynamicCast<P4SwitchNetDevice>(device))
+            {
+                // The channel of a switch joins its bridge ports, which are
+                // devices of this node themselves; each switched-Ethernet port
+                // has a channel of its own
+                for (uint32_t port = 0; port < sw->GetNPorts(); port++)
+                {
+                    if (Ptr<SwitchedEthernetChannel> channel = sw->GetPortChannel(port))
+                    {
+                        sets.Join(node, channel);
+                    }
+                }
+                continue;
+            }
+            Ptr<Channel> channel = device->GetChannel();
+            if (channel && !ConnectsSystems(device, channel, minLookahead))
+            {
+                sets.Join(node, channel);
+            }
+        }
+    }
+    std::vector<uint32_t> systems(NodeList::GetNNodes(), 0);
+    std::map<uint32_t, uint32_t> setSystems; // the smallest node ID of a set, its system
+    for (auto it = nodes.Begin(); it != nodes.End(); ++it)
+    {
+        const uint32_t id = (*it)->GetId();
+        const uint32_t next = setSystems.size() + 1;
+        systems[id] = setSystems.emplace(sets.Find(id), next).first->second;
+    }
+    return systems;
+}
+
+uint32_t
+P4MtpHelper::Partition(Time minLookahead)
+{
+    NS_LOG_FUNCTION(minLookahead);
+    const std::string simulator = Simulator::GetImplementation()->GetInstanceTypeId().GetName();
+    NS_ABORT_MSG_IF(g_threads == 0 || simulator != "ns3::MultithreadedSimulatorImpl",
+                    "P4MtpHelper::Partition(): the simulator is "
+                        << simulator
+                        << ", not Unison's multithreaded simulator. Call "
+                           "P4MtpHelper::Enable() first in the program, before it creates "
+                           "nodes or schedules events.");
+    // The logical processes of a partition hold the events of their systems:
+    // a second one would take over only those of the main thread
+    NS_ABORT_MSG_IF(g_partitioned,
+                    "P4MtpHelper::Partition(): the network is partitioned already; call it "
+                    "once, right before Simulator::Run()");
+    const std::vector<uint32_t> systems = GetSystems(minLookahead);
+    NS_ABORT_MSG_IF(systems.empty(), "P4MtpHelper::Partition(): there are no nodes");
+    for (uint32_t id = 0; id < systems.size(); id++)
+    {
+        NodeList::GetNode(id)->SetSystemId(systems[id]);
+        NS_LOG_INFO("Node " << id << ": system " << systems[id]);
+    }
+    const uint32_t systemCount = *std::max_element(systems.begin(), systems.end());
+    const uint32_t threadCount = std::min(g_threads, systemCount);
+
+    // As MultithreadedSimulatorImpl::Partition() does after its own assignment:
+    // new logical processes, which take over the events of the one so far
+    const Ptr<Scheduler> events = MtpInterface::GetSystem()->GetPendingEvents();
+    MtpInterface::Disable();
+    MtpInterface::Enable(threadCount, systemCount);
+    StringValue schedulerType;
+    GlobalValue::GetValueByName("SchedulerType", schedulerType);
+    ObjectFactory schedulerFactory;
+    schedulerFactory.SetTypeId(schedulerType.Get());
+    for (uint32_t i = 0; i <= systemCount; i++)
+    {
+        MtpInterface::GetSystem(i)->SetScheduler(schedulerFactory);
+    }
+    Ptr<SimulatorImpl> impl = Simulator::GetImplementation();
+    while (!events->IsEmpty())
+    {
+        Scheduler::Event event = events->RemoveNext();
+        if (event.key.m_ts == 0)
+        {
+            // The start of the nodes and devices: now, in their order
+            const uint32_t system = event.key.m_context == Simulator::NO_CONTEXT
+                                        ? 0
+                                        : NodeList::GetNode(event.key.m_context)->GetSystemId();
+            MtpInterface::GetSystem(system)->InvokeNow(event);
+        }
+        else if (event.key.m_context == Simulator::NO_CONTEXT)
+        {
+            impl->Schedule(TimeStep(event.key.m_ts), event.impl);
+        }
+        else
+        {
+            impl->ScheduleWithContext(event.key.m_context, TimeStep(event.key.m_ts), event.impl);
+        }
+    }
+    g_partitioned = true;
+    NS_LOG_INFO(systemCount << " systems share " << threadCount << " threads");
+    return systemCount;
+}
+
+} // namespace ns3

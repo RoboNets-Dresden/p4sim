@@ -17,7 +17,10 @@ No environment variable is needed, and suites can run in parallel.
 
 24 suites, 336 test cases (334 with a BMv2 without
 [`patches/bmv2-meter-clock.patch`](../patches/bmv2-meter-clock.patch), see
-`p4-packet`). The first seven do not need BMv2.
+`p4-packet`). The first seven do not need BMv2. In an ns-3 of
+[Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) configured with
+`--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 345 test cases;
+`run-tests.sh` skips it in any other ns-3.
 
 | Suite | Checks |
 |---|---|
@@ -44,6 +47,7 @@ No environment variable is needed, and suites can run in parallel.
 | `p4-latency` | target profiles ([doc/latency-model.md](../doc/latency-model.md)): Model A's vectors A1-A8 and its warnings; a profile number that does not fit its field is an error; the latency features of a program (also one that extracts into a header union stack) and of a packet, and the observer of BMv2's events registered when the program loads, not at the first packet; store-and-forward with the tofino-like profile (latency, first and last bit, order); the cut-through scenarios C1-C9 of the reference ASIC, cycle for cycle; learning tables (capacity, replace the oldest, aging, control-plane delay, entries the control plane deletes, clears or resets); with a simulator that has a clock per thread (Unison's, which the test stands in for), the runtime CLI reads the time, removes learned entries and asks for a swap without a simulator event in its thread (which such a simulator does not have); the bytes each kind of port puts on the wire around a frame; without a queue, a CSMA bridge port is busy for a frame, its FCS and the channel's delay (v1model, pipeline core), and the first bit of a frame it receives; without a queue, a port is busy for the frame as the egress sends it (a header added or removed, the frame dropped) |
 | `p4-pna` | a PNA switch forwards, and drops what its program does not send; its flow table file (`bm_CLI` commands) is loaded; a full output queue drops; a program that calls `recirculate()` or `mirror_packet()` is rejected with a clear message |
 | `link-framing` | Ethernet framing (preamble, FCS, padding, interframe gap) on the switched-Ethernet channel and the P4 point-to-point device; between two hosts, through a switch, and when a point-to-point bridge port reports the end of a frame |
+| `p4-mtp-helper` | only with Unison's `--enable-mtp`: `P4MtpHelper::GetSystems()` puts a switch and its switched-Ethernet hosts into one system and lets a P4 point-to-point link with a delay connect two, so that each node of a network of such links is a system; a link without a delay or below the minimum lookahead, a CSMA link and a switched-Ethernet link between switches keep the network in one system; `Partition()` without `Enable()` or a second time stops the simulation (each in a child process); two switches in two systems and two threads deliver the same frames at the same times as ns-3's default simulator (in a child process) |
 | `switched-ethernet-traffic-control` | flow control on host devices: a queue disc schedules the backlog of a host, `FqCoDelQueueDisc` is the default, `DisableFlowControl()` installs none; byte queue limits (`SetQueueLimits()`) keep the backlog in the queue disc even when the device queue has room |
 
 `p4-controller` also needs `simple_switch_CLI` and `psa_switch_CLI`, `p4sim`,

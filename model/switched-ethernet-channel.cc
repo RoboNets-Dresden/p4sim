@@ -22,6 +22,7 @@
 
 #include "eth-net-device.h"
 
+#include "ns3/abort.h"
 #include "ns3/enum.h"
 #include "ns3/log.h"
 #include "ns3/node.h"
@@ -485,6 +486,38 @@ Time
 SwitchedEthernetChannel::GetDelay() const
 {
     return m_delay;
+}
+
+void
+SwitchedEthernetChannel::CheckOneSystem() const
+{
+    Ptr<Node> first;
+    for (const P4SwitchDeviceRec& rec : m_deviceList)
+    {
+        Ptr<NetDevice> device = rec.GetNetDevice();
+        Ptr<Node> node = device ? device->GetNode() : nullptr;
+        if (!node)
+        {
+            continue;
+        }
+        if (!first)
+        {
+            first = node;
+            continue;
+        }
+        NS_ABORT_MSG_IF(node->GetSystemId() != first->GetSystemId(),
+                        "Node " << first->GetId() << " (system " << first->GetSystemId()
+                                << ") and node " << node->GetId() << " (system "
+                                << node->GetSystemId()
+                                << ") share a switched-Ethernet link, but a parallel "
+                                   "simulator runs different systems on their own and "
+                                   "knows only point-to-point links between them. Put "
+                                   "both nodes into one system, or connect them with a P4 "
+                                   "point-to-point link (P4PointToPointHelper). The "
+                                   "automatic partition of Unison for ns-3 "
+                                   "(MtpInterface::Enable()) does not see switched-Ethernet "
+                                   "links; P4MtpHelper::Partition() does.");
+    }
 }
 
 } // namespace ns3

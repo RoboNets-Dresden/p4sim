@@ -98,6 +98,18 @@ SwitchedEthernetHostDevice::~SwitchedEthernetHostDevice()
 }
 
 void
+SwitchedEthernetHostDevice::DoInitialize()
+{
+    NS_LOG_FUNCTION_NOARGS();
+    // A parallel simulator has given the nodes their systems by now
+    if (m_channel)
+    {
+        m_channel->CheckOneSystem();
+    }
+    NetDevice::DoInitialize();
+}
+
+void
 SwitchedEthernetHostDevice::DoDispose()
 {
     NS_LOG_FUNCTION_NOARGS();

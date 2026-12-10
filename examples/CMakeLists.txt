@@ -101,6 +101,16 @@ build_lib_example(
   LIBRARIES_TO_LINK ${P4SIM_CSMA_LIBS}
 )
 
+# 4 switches in a line, 8 hosts — the network in several threads (P4MtpHelper);
+# only in an ns-3 of Unison configured with --enable-mtp
+if(NS3_MTP)
+  build_lib_example(
+    NAME p4-multithread
+    SOURCE_FILES p4-multithread.cc
+    LIBRARIES_TO_LINK ${P4SIM_BASE_LIBS} ${libmtp}
+  )
+endif()
+
 # Source routing with custom headers
 build_lib_example(
   NAME p4-source-routing

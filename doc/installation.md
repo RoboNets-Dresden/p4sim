@@ -8,6 +8,8 @@ Ubuntu 24.04 and 26.04.
 - [Quick installation](#quick-installation) with `install.sh` *(recommended)*
 - [Docker](docker.md): nothing is installed on the host
 - [Install step by step](#install-step-by-step), with the P4 tools of p4lang/tutorials
+- [Several threads: Unison for ns-3](#several-threads-unison-for-ns-3), an option
+  for simulations that need the speed
 - [Install in a virtual machine](#install-in-a-virtual-machine)
 - [Check the installation](#check-the-installation)
 - [Where P4sim finds the P4 files](#where-p4sim-finds-the-p4-files)
@@ -203,6 +205,47 @@ installed BMv2 is not changed.
 
 [getting-started.md](getting-started.md) continues from here. [examples.md](examples.md)
 lists the examples, and [test/Readme.md](../test/Readme.md) the test suites.
+
+---
+
+## Several threads: Unison for ns-3
+
+[Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) is a fork of ns-3
+whose multithreaded simulator runs a network in several threads. It is an option
+for simulations that need the speed; P4sim does not need it. P4sim is tested with
+Unison's release `unison-3.39`, which is ns-3.39 with Unison's changes. BMv2 and
+p4c are installed as for ns-3 (steps 1 and 2 above, or `install.sh`); then:
+
+```bash
+cd ~/workdir
+git clone --depth 1 -b unison-3.39 https://github.com/NASA-NJU/UNISON-for-ns-3.git unison-3.39
+cd unison-3.39
+git clone https://github.com/RoboNets-Dresden/p4sim.git contrib/p4sim
+./ns3 configure --enable-mtp --enable-tests --enable-examples \
+    --enable-modules="p4sim;mtp;nix-vector-routing"
+./ns3 build
+./ns3 run "p4-multithread --threads=4"
+```
+
+`--enable-mtp` builds Unison's multithreaded simulator and, with it, P4sim's
+`P4MtpHelper`, its test suite `p4-mtp-helper` and the example `p4-multithread`;
+[switch.md](switch.md#parallel-simulators) shows how a program uses them. Without
+`--enable-mtp`, P4sim builds and runs as with ns-3.39.
+
+Unison's `./ns3` is the one of ns-3.39, so on Python 3.14 (Ubuntu 26.04) it needs
+the same change ([Quick installation](#quick-installation)). Run this in the
+Unison tree before `./ns3 configure`:
+
+```bash
+python3 - ns3 <<'EOF'
+import re, sys
+path = sys.argv[1]
+src = open(path).read()
+pat = re.compile(r"(\w+)\.add_argument\(\s*'(\w+)',\s*(?:help='[^']*',\s*)?"
+                 r"action=[\"']store_true[\"'],\s*default=False\)")
+open(path, "w").write(pat.sub(r"\1.set_defaults(\2=True)", src))
+EOF
+```
 
 ---
 

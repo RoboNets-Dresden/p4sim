@@ -11,6 +11,7 @@
  *   union stack) and tables from the BMv2 JSON, and per packet the parse states
  *   it passed and the tables it matched, from BMv2's pipeline events
  *   (p4src/latency). A number that does not fit its profile field is an error.
+ *   The switch registers the observer of the events when it loads the program.
  * - Store-and-forward with the tofino-like profile: a frame leaves the switch
  *   MAC receive + Model A + egress after its last bit; the switch reports the
  *   first and last bit of each frame; a short frame does not overtake a long
@@ -31,10 +32,15 @@
  *   the control-plane path with its delay, and a program swap, after which
  *   the table learns again; it forgets the entries the control plane deletes,
  *   clears or resets.
+ * - With a simulator that has a clock per thread (Unison for ns-3), the
+ *   runtime CLI, outside the simulation, uses no simulator event when it reads
+ *   the time, removes learned entries or asks for a swap.
  */
 
+#include "ns3/bm-event-observer.h"
 #include "ns3/core-module.h"
 #include "ns3/csma-module.h"
+#include "ns3/default-simulator-impl.h"
 #include "ns3/eth-net-device.h"
 #include "ns3/format-utils.h"
 #include "ns3/link-framing.h"
@@ -55,7 +61,9 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <sstream>
+#include <thread>
 #include <tuple>
 
 using namespace ns3;
@@ -482,6 +490,52 @@ class ProfileNumbersTestCase : public TestCase
         NS_TEST_EXPECT_MSG_NE(error.find("each of \"key_bits\" must be a whole number"),
                               std::string::npos,
                               "key_bits 8.5: " << error);
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * A switch with the tofino-like profile registers the observer of BMv2's
+ * pipeline events when it loads its program, and its first packet registers
+ * nothing: BMv2 keeps one list of observers for all switches, which a parallel
+ * simulator reads in several threads. It runs before the other tests of the
+ * suite that send packets, which would have registered the observer already.
+ */
+class ObserverAtLoadTestCase : public TestCase
+{
+  public:
+    ObserverAtLoadTestCase()
+        : TestCase(
+              "Target profile: the observer of BMv2's events is registered at the program load")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        if (!LatencyFeatureCollector::EventsAvailable())
+        {
+            return; // the profile needs the events
+        }
+        const std::vector<bm::EventObserverIface*>& observers =
+            bm::EventObserverRegistry::get()->observers();
+        Setup setup;
+        setup.json = "latency/latency_v1model.json";
+        setup.flowTable = "latency/flowtable.txt";
+        setup.profile = "tofino-like";
+        setup.ports = 2;
+        Network net = Build(setup);
+        const size_t atLoad = observers.size();
+        Simulator::Schedule(MicroSeconds(1), &SendFrame, net.hosts[0], HostMac(1), 64);
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_GT(atLoad, 0u, "No observer once the program was loaded");
+        NS_TEST_EXPECT_MSG_EQ(observers.size(), atLoad, "The first packet registered an observer");
+        Simulator::Destroy();
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
     }
 };
 
@@ -1544,6 +1598,197 @@ class LearningControlPlaneRemovalTestCase : public TestCase
 };
 
 /**
+ * The default simulator, which counts the calls on its events from a thread
+ * other than the one that created it: a simulator with a clock per thread
+ * (Unison for ns-3) has no events for such a thread, as one of BMv2's Thrift
+ * server, and crashes.
+ */
+class SimulationThreadCheck : public DefaultSimulatorImpl
+{
+  public:
+    /// \return the object TypeId
+    static TypeId GetTypeId()
+    {
+        static TypeId tid = TypeId("ns3::P4simSimulationThreadCheck")
+                                .SetParent<DefaultSimulatorImpl>()
+                                .SetGroupName("P4sim");
+        return tid;
+    }
+
+    /**
+     * \param first where to write the name of the first call from another thread
+     * \return the calls from another thread
+     */
+    uint32_t GetNOtherThreadCalls(std::string* first) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        *first = m_first;
+        return m_otherThreadCalls;
+    }
+
+    EventId Schedule(const Time& delay, EventImpl* event) override
+    {
+        Check("Schedule");
+        return DefaultSimulatorImpl::Schedule(delay, event);
+    }
+
+    void ScheduleWithContext(uint32_t context, const Time& delay, EventImpl* event) override
+    {
+        Check("ScheduleWithContext");
+        DefaultSimulatorImpl::ScheduleWithContext(context, delay, event);
+    }
+
+    EventId ScheduleNow(EventImpl* event) override
+    {
+        Check("ScheduleNow");
+        return DefaultSimulatorImpl::ScheduleNow(event);
+    }
+
+    void Remove(const EventId& id) override
+    {
+        Check("Remove");
+        DefaultSimulatorImpl::Remove(id);
+    }
+
+    void Cancel(const EventId& id) override
+    {
+        Check("Cancel");
+        DefaultSimulatorImpl::Cancel(id);
+    }
+
+    bool IsExpired(const EventId& id) const override
+    {
+        Check("IsExpired");
+        return DefaultSimulatorImpl::IsExpired(id);
+    }
+
+    Time GetDelayLeft(const EventId& id) const override
+    {
+        Check("GetDelayLeft");
+        return DefaultSimulatorImpl::GetDelayLeft(id);
+    }
+
+  private:
+    /// Count a call named \p name from another thread
+    void Check(const char* name) const
+    {
+        if (std::this_thread::get_id() != m_thread)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_otherThreadCalls++ == 0)
+            {
+                m_first = name;
+            }
+        }
+    }
+
+    std::thread::id m_thread{std::this_thread::get_id()}; ///< the simulation's thread
+    mutable std::mutex m_mutex;                           ///< for the two below
+    mutable uint32_t m_otherThreadCalls{0};               ///< calls from another thread
+    mutable std::string m_first;                          ///< the first of them
+};
+
+/**
+ * \ingroup p4sim-tests
+ * The calls of the runtime CLI run in a thread of BMv2's Thrift server, outside
+ * the simulation. With a simulator that has a clock per thread (Unison for
+ * ns-3), they must not schedule or cancel events: it has no events for that
+ * thread. The test puts its switch into that mode (P4SwitchCore::HasThreadClocks(),
+ * which it may set as a friend), on the default simulator, which counts the
+ * calls. At 5 ms, after S1 ... S4 are learned, the CLI reads the time
+ * (get_time_elapsed, get_time_since_epoch), removes the learned entries
+ * (table_delete of S2, table_clear, reset_state), loads the same program and
+ * asks for the swap. No call reaches the simulator's events; the swap waits for
+ * the next packet, S5 at 6 ms, which the new program learns.
+ */
+class P4RuntimeCallTestCase : public TestCase
+{
+  public:
+    P4RuntimeCallTestCase()
+        : TestCase("Runtime CLI with a clock per thread: reading the time, removing learned "
+                   "entries and a swap use no simulator event")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Simulator::Destroy();
+        Ptr<SimulationThreadCheck> simulator = CreateObject<SimulationThreadCheck>();
+        Simulator::SetImplementation(simulator);
+
+        Setup setup;
+        setup.json = "cut_through/l2_switch_v1model.json";
+        setup.flowTable = "cut_through/flowtable_3ports.txt";
+        setup.profile = "cut-through-reference";
+        setup.learning = true;
+        setup.enableSwap = true;
+        Network net = Build(setup);
+        P4SwitchCore* core = net.sw->GetCore();
+        NS_TEST_ASSERT_MSG_EQ(core->HasThreadClocks(),
+                              false,
+                              "The default simulator has a clock per thread");
+        core->m_threadClocks = true;
+        P4LearningTable* table = core->GetLearningTable();
+        NS_TEST_ASSERT_MSG_EQ((table != nullptr), true, "No learning table");
+
+        auto source = [](int i) {
+            std::ostringstream text;
+            text << "00:00:00:00:01:0" << i;
+            return Mac48Address(text.str().c_str());
+        };
+        for (int i = 1; i <= 4; i++)
+        {
+            Simulator::Schedule(MilliSeconds(i), &SendFrom, net.hosts[0], source(i), 60);
+        }
+        const std::string dmac = "MyIngress.dmac";
+        const std::string commands = CreateTempDirFilename("runtime-calls.txt");
+        uint32_t learned = 0;
+        int status = -1;
+        uint32_t afterCli = 0;
+        bool pendingAfterCli = false;
+        Simulator::Schedule(MilliSeconds(5), [&]() {
+            learned = table->GetNEntries();
+            uint8_t mac[6];
+            source(2).CopyTo(mac);
+            std::vector<bm::MatchKeyParam> match = {
+                bm::MatchKeyParam(bm::MatchKeyParam::Type::EXACT,
+                                  std::string(reinterpret_cast<char*>(mac), 6))};
+            bm::MatchTable::Entry entry;
+            P4RuntimeApi(*core).GetEntryFromKey(dmac, match, &entry);
+            std::ofstream(commands) << "get_time_elapsed\nget_time_since_epoch\n"
+                                    << "table_delete " << dmac << " " << entry.handle << "\n"
+                                    << "table_clear " << dmac << "\nreset_state\n"
+                                    << "load_new_config_file " << GetP4TestPath() << "/"
+                                    << setup.json << "\nswap_configs\n";
+            status = core->ExecuteCliCommands(commands);
+            afterCli = table->GetNEntries();
+            pendingAfterCli = core->IsSwapPending();
+        });
+        Simulator::Schedule(MilliSeconds(6), &SendFrom, net.hosts[0], source(5), 60);
+        Simulator::Stop(MilliSeconds(7));
+        Simulator::Run();
+
+        std::string first;
+        NS_TEST_EXPECT_MSG_EQ(simulator->GetNOtherThreadCalls(&first),
+                              0,
+                              "A runtime call used an event, first Simulator::" << first);
+        NS_TEST_EXPECT_MSG_EQ(learned, 4, "S1 ... S4 were not learned");
+        NS_TEST_EXPECT_MSG_EQ(status, 0, "simple_switch_CLI failed");
+        NS_TEST_EXPECT_MSG_EQ(afterCli, 0, "The learning table kept removed entries");
+        NS_TEST_EXPECT_MSG_EQ(pendingAfterCli, true, "The runtime call swapped at once");
+        NS_TEST_EXPECT_MSG_EQ(core->IsSwapPending(), false, "The swap never happened");
+        NS_TEST_EXPECT_MSG_EQ(table->GetNEntries(), 1, "S5 was not learned");
+        Simulator::Destroy();
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
  * \ingroup p4sim-tests
  * A profile's queue_capacity sets the size of the output queues: hosts 0 and
  * 2 each send 20 frames to host 1 at once, so port 1 queues them. With
@@ -1992,6 +2237,8 @@ static class P4LatencyTestSuite : public TestSuite
         }
         AddTestCase(new ModelAWarningsTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new ProfileNumbersTestCase(), P4SIM_TEST_QUICK);
+        // Before any test that sends a packet through the profile
+        AddTestCase(new ObserverAtLoadTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new ProgramFeaturesTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new UnionStackFeaturesTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new StoreAndForwardLatencyTestCase(), P4SIM_TEST_QUICK);
@@ -2098,5 +2345,6 @@ static class P4LatencyTestSuite : public TestSuite
         {
             AddTestCase(new LearningControlPlaneRemovalTestCase(mode), P4SIM_TEST_QUICK);
         }
+        AddTestCase(new P4RuntimeCallTestCase(), P4SIM_TEST_QUICK);
     }
 } g_p4LatencyTestSuite;

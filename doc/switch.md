@@ -36,6 +36,62 @@ NetDeviceContainer hostDevs = eth.Install(sw, terminals);
 // hostDevs.Get(i) is the device of terminals.Get(i)
 ```
 
+### Parallel simulators
+
+A parallel simulation is an option for users who need the speed; P4sim needs no
+setting of its own for it and follows the simulator that the program chooses.
+With ns-3's default simulator, nothing in this section applies.
+
+A parallel simulator (ns-3's MPI simulators, or the multithreaded simulator of
+[Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3)) runs the nodes of
+each system (`Node::GetSystemId()`) on its own and keeps the systems in step only
+through the delay of the point-to-point links between them. It does not know a
+`SwitchedEthernetChannel`: a switched-Ethernet link between nodes of two systems
+stops the simulation when its devices are initialized, instead of delivering
+frames into the past of their receiver. Connect the parts of a parallel
+simulation with P4 point-to-point links (`P4PointToPointHelper`).
+
+Unison's automatic partition (`MtpInterface::Enable()`) does not see the ports
+of a P4 switch: it sees one channel for all bridge ports, which joins the whole
+network into one system, and only port 0 of a switch with switched-Ethernet
+ports, which stops the simulation. In an ns-3 of Unison configured with
+`--enable-mtp` ([installation.md](installation.md#several-threads-unison-for-ns-3)),
+`P4MtpHelper` partitions a P4sim network by its ports: the ends
+of a switched-Ethernet link, a CSMA link or another link that is not point to
+point are in one system, and a point-to-point link with a delay (of at least
+the `minLookahead` argument) connects two systems.
+
+```cpp
+#include "ns3/p4-mtp-helper.h"
+
+P4MtpHelper::Enable(8);   // first, before any node is created
+// ... the network, the applications, Simulator::Stop() ...
+P4MtpHelper::Partition(); // right before Simulator::Run(); returns the systems
+Simulator::Run();
+```
+
+`examples/p4-multithread.cc` is a small network that does this.
+`P4MtpHelper::GetSystems()` returns the system of each node without changing
+anything. Each switch with its switched-Ethernet hosts becomes a system, and so
+does each node of a network of P4 point-to-point links. The more systems and the
+longer the delays between them, the less the threads wait for each other; a
+network of one system gains nothing. Callbacks that a `P4Controller` gets from
+switches of different systems run in different threads at once.
+
+Unison runs the systems in several threads of one process, the switches of
+different systems at the same time. A runtime call (Thrift: the runtime CLI, or
+a controller of your own) runs in a thread of BMv2's Thrift server, for which
+Unison has no clock and no events. With Unison's multithreaded or hybrid
+simulator (`P4SwitchCore::HasThreadClocks()`), `get_time_elapsed` and
+`get_time_since_epoch` there report the time at which the switch last read the
+clock: for the commands of `ExecuteCliCommands()`, and a flow table that the CLI
+loads, the time of the event that runs them. A learning table leaves the aging
+of the entries that a runtime call removes to the simulation. With any other
+simulator, runtime calls read the simulation clock and cancel the aging as
+before. A swap asked for in a runtime call takes place in the simulation, at the
+next packet event of the switch, as always; the switches start their Thrift
+servers one at a time.
+
 ## Pipeline and queues of the switch
 
 On v1model and PSA, a frame that arrives on a port enters the input buffer of

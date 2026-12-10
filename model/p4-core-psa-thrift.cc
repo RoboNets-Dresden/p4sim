@@ -21,10 +21,8 @@
 // ...). The handler follows BMv2 1.15.9
 // (targets/psa_switch/thrift/src/PsaSwitch_server.cpp), on the PSA core.
 
-#include "ns3/p4-core-psa.h"
-
 #include "ns3/log.h"
-#include "ns3/simulator.h"
+#include "ns3/p4-core-psa.h"
 
 #include <bm/PsaSwitch.h>
 #include <bm/bm_runtime/bm_runtime.h>
@@ -104,7 +102,8 @@ public:
   }
 
   // The clock of the switch is the simulation clock: the time since the switch
-  // was created, and the time since the simulation started
+  // was created, and the time since the simulation started. A call runs
+  // outside the simulation, so it reads the switch's time (SimulationNow()).
   int64_t get_time_elapsed_us() override {
     NS_LOG_FUNCTION(this);
     return static_cast<int64_t>(m_core->GetTimeStamp() / 1000);
@@ -112,7 +111,7 @@ public:
 
   int64_t get_time_since_epoch_us() override {
     NS_LOG_FUNCTION(this);
-    return Simulator::Now().GetMicroSeconds();
+    return m_core->SimulationNow().GetMicroSeconds();
   }
 
 private:

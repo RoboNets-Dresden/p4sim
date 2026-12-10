@@ -22,11 +22,9 @@
 // (targets/simple_switch/thrift/src/SimpleSwitch_server.cpp), on the v1model
 // core and on the pipeline core, which has no egress queues.
 
+#include "ns3/log.h"
 #include "ns3/p4-core-pipeline.h"
 #include "ns3/p4-core-v1model.h"
-
-#include "ns3/log.h"
-#include "ns3/simulator.h"
 
 #include <bm/SimpleSwitch.h>
 #include <bm/bm_runtime/bm_runtime.h>
@@ -168,7 +166,8 @@ public:
   }
 
   // The clock of the switch is the simulation clock: the time since the switch
-  // was created, and the time since the simulation started
+  // was created, and the time since the simulation started. A call runs
+  // outside the simulation, so it reads the switch's time (SimulationNow()).
   int64_t get_time_elapsed_us() override {
     NS_LOG_FUNCTION(this);
     return static_cast<int64_t>(m_core->GetTimeStamp() / 1000);
@@ -176,7 +175,7 @@ public:
 
   int64_t get_time_since_epoch_us() override {
     NS_LOG_FUNCTION(this);
-    return Simulator::Now().GetMicroSeconds();
+    return m_core->SimulationNow().GetMicroSeconds();
   }
 
 private:

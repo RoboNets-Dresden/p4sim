@@ -194,7 +194,7 @@ P4CorePsa::ScheduleEgressIfNeeded(uint32_t port)
         pstate.pendingEvent = EventId();
     }
 
-    Time now = Simulator::Now();
+    Time now = SimulationNow();
     Time nextEligible = m_queueScheduler->GetNextDequeueTime(port);
 
     if (nextEligible == Time::Max())
@@ -248,7 +248,7 @@ P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
     if (!m_queueScheduler->Dequeue(port, &bm_packet, &info))
     {
         NS_LOG_DEBUG("PSA port " << port << ": no eligible packet right now");
-        Time now = Simulator::Now();
+        Time now = SimulationNow();
         Time nextEligible = m_queueScheduler->GetNextDequeueTime(port);
         if (nextEligible != Time::Max() && nextEligible > now)
         {

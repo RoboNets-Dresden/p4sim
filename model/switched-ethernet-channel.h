@@ -258,6 +258,21 @@ class SwitchedEthernetChannel : public Channel
      */
     LinkFraming::Type GetFraming() const;
 
+    /**
+     * \brief Stop the simulation if the devices of this channel are on nodes of
+     *        different systems.
+     *
+     * A parallel simulator (ns-3's MPI simulators, or the multithreaded one of
+     * Unison for ns-3) runs the nodes of each system (Node::GetSystemId()) on its
+     * own and keeps the systems in step only through the delay of the
+     * point-to-point links between them. It does not know this channel: a frame
+     * from a node of another system could arrive in the past of its receiver.
+     * The devices call this when they are initialized, after the simulator has
+     * given the nodes their systems. With one system, as in a sequential
+     * simulation, it does nothing.
+     */
+    void CheckOneSystem() const;
+
   private:
     DataRate m_bps; ///< Link data rate
     Time m_delay;   ///< Propagation delay

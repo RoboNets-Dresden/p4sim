@@ -281,7 +281,7 @@ P4CoreV1model::ScheduleEgressIfNeeded(uint32_t port)
     // get_next_tp_all_ports() returns Time(0) if a packet is already eligible,
     // a future Time if all packets are rate-limited, or Time::Max() if all
     // queues are empty.
-    Time now = Simulator::Now();
+    Time now = SimulationNow();
     Time nextEligible = m_queueScheduler->GetNextDequeueTime(port);
 
     if (nextEligible == Time::Max())
@@ -339,7 +339,7 @@ P4CoreV1model::EventDrivenEgressDequeue(uint32_t port)
     {
         NS_LOG_DEBUG("Port " << port << ": no eligible packet right now (rate-limited)");
         // Reschedule at the exact moment this port's next packet becomes eligible.
-        Time now = Simulator::Now();
+        Time now = SimulationNow();
         Time nextEligible = m_queueScheduler->GetNextDequeueTime(port);
         if (nextEligible != Time::Max() && nextEligible > now)
         {

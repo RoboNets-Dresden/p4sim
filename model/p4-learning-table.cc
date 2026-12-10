@@ -32,11 +32,20 @@ P4LearningTable::~P4LearningTable()
     {
         Simulator::Cancel(event);
     }
+    for (EventId& event : m_staleExpiries)
+    {
+        Simulator::Cancel(event);
+    }
 }
 
 void
 P4LearningTable::OnDigest(const P4Digest& digest)
 {
+    for (EventId& event : m_staleExpiries)
+    {
+        Simulator::Cancel(event);
+    }
+    m_staleExpiries.clear();
     if (digest.fields.size() < 2)
     {
         NS_LOG_WARN("Digest " << digest.listName << " has no field for the action; not learned");
@@ -164,7 +173,7 @@ P4LearningTable::Forget()
 {
     for (auto& [key, entry] : m_entries)
     {
-        Simulator::Cancel(entry.expiry);
+        CancelExpiry(entry.expiry);
     }
     m_entries.clear();
 }
@@ -180,7 +189,7 @@ P4LearningTable::OnEntryDeleted(const std::string& table, bm::entry_handle_t han
     {
         if (it->second.handle == handle)
         {
-            Simulator::Cancel(it->second.expiry);
+            CancelExpiry(it->second.expiry);
             m_entries.erase(it);
             return;
         }
@@ -204,6 +213,17 @@ P4LearningTable::StartAging(const std::string& key, Entry& entry)
     {
         entry.expiry = Simulator::Schedule(m_config.lifetime, &P4LearningTable::Age, this, key);
     }
+}
+
+void
+P4LearningTable::CancelExpiry(const EventId& expiry)
+{
+    if (m_core.HasThreadClocks() && P4SwitchCore::GetRuntimeCallSwitch() != nullptr)
+    {
+        m_staleExpiries.push_back(expiry);
+        return;
+    }
+    Simulator::Cancel(expiry);
 }
 
 void

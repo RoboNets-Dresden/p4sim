@@ -8,7 +8,8 @@
  * through the BMv2 runtime API or, for mirroring sessions, the API of the P4
  * core. Also the commands that simple_switch_CLI adds to the runtime CLI, through
  * the "simple_switch" Thrift service, and those of psa_switch_CLI on a PSA switch,
- * through the "psa_switch" service.
+ * through the "psa_switch" service. Switches that start their Thrift servers in
+ * several threads at once each serve their own services.
  */
 
 #include "ns3/core-module.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <thread>
 
 using namespace ns3;
 
@@ -953,6 +955,51 @@ class P4StartThriftServerTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
+ * StartThriftServer() of four switches in four threads at once, as a parallel
+ * simulator may run them: each server points BMv2's bm_runtime::processor_ to
+ * its own processor, so the switches start one after the other, and each port
+ * answers on the "simple_switch" service of its switch.
+ */
+class P4ThriftStartThreadsTestCase : public P4TestCase
+{
+  public:
+    P4ThriftStartThreadsTestCase()
+        : P4TestCase("StartThriftServer in several threads at once: every switch serves the "
+                     "commands of its target")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
+        std::vector<Ptr<P4SwitchNetDevice>> switches;
+        for (int i = 0; i < 4; i++)
+        {
+            switches.push_back(CreateSwitch(json, ""));
+        }
+        std::vector<std::thread> threads;
+        for (const auto& sw : switches)
+        {
+            threads.emplace_back([core = sw->GetCore()]() { core->StartThriftServer(); });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join();
+        }
+        for (const auto& sw : switches)
+        {
+            NS_TEST_EXPECT_MSG_EQ(
+                CallThrift("simple_switch_CLI", sw->GetThriftPort(), "simple_switch"),
+                "ok\n",
+                "The simple_switch service of port " << sw->GetThriftPort() << " should answer");
+        }
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * The Thrift server of a switch runs until the process ends: BMv2 cannot stop
  * it. A runtime CLI that connects after the switch was destroyed must get an
  * error and not reach the freed switch (before the fix, the test runner died
@@ -1071,6 +1118,7 @@ class P4ControllerTestSuite : public TestSuite
         AddTestCase(new P4SimpleSwitchCliTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4PsaSwitchCliTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4StartThriftServerTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftStartThreadsTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4DestroyedSwitchThriftTestCase("v1model",
                                                         0,
                                                         "simple_switch_CLI",

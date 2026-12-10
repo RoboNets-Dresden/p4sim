@@ -1,8 +1,9 @@
 #!/bin/bash
 # Runs every test suite of P4sim and every entry of examples-to-run.py, with its
 # arguments, and prints a summary. Run it from anywhere after ./ns3 build; it
-# exits with 1 if anything fails. An example that is not built (such as
-# p4-ipv4-animation without netanim) is skipped.
+# exits with 1 if anything fails. A suite or an example that is not built (such
+# as p4-mtp-helper without Unison's --enable-mtp, or p4-ipv4-animation without
+# netanim) is skipped.
 #
 # The suites and the entries without arguments run with ./test.py. test.py
 # --example takes no arguments, so an entry with arguments runs with ./ns3 run in
@@ -13,6 +14,9 @@ cd "$(dirname "$0")/../../.." || exit 1
 p4sim=contrib/p4sim
 
 suites=$(grep -ho 'TestSuite *( *"[^"]*"' $p4sim/test/*.cc | sed 's/.*"\(.*\)"/\1/' | sort -u)
+# Suites built only in an ns-3 of Unison configured with --enable-mtp; any other
+# suite that is not built fails
+mtp_suites="p4-mtp-helper"
 examples=$(python3 -c "
 exec(open('$p4sim/test/examples-to-run.py').read())
 print('\n'.join(sorted({e[0] for e in cpp_examples})))")
@@ -42,6 +46,9 @@ run() {
     if ./test.py --no-build "$@" > "$log" 2>&1 < /dev/null && grep -q '1 passed' "$log"; then
         pass "$*"
     elif grep -q '^No example matching the name' "$log"; then
+        skip "$*"
+    elif [ "$1" = -s ] && [[ " $mtp_suites " == *" $2 "* ]] &&
+        grep -q 'an unknown test suite name was requested' "$log"; then
         skip "$*"
     else
         fail "$*"

@@ -19,7 +19,16 @@ takes about 2 GB. With little memory, limit the parallel jobs, for example
 `--build-arg JOBS=4`. There is no prebuilt image.
 
 The image uses ns-3.39; `--build-arg NS3_VERSION=ns-3.49` (or another release from
-ns-3.40 on) builds it with that ns-3 instead.
+ns-3.40 on) builds it with that ns-3 instead. With Unison for ns-3 and its
+multithreaded simulator ([installation.md](installation.md#several-threads-unison-for-ns-3)):
+
+```bash
+docker build --build-arg NS3_REPO=https://github.com/NASA-NJU/UNISON-for-ns-3.git \
+    --build-arg NS3_VERSION=unison-3.39 --build-arg NS3_MTP=yes -t p4sim:unison .
+docker run --rm p4sim:unison ./ns3 run "p4-multithread --threads=4"
+```
+
+`NS3_MTP=yes` configures ns-3 with `--enable-mtp` and builds Unison's module `mtp`.
 
 - The image has the ns-3 modules that P4sim needs (and those that `netanim` needs),
   with tests and examples. BMv2 is built with optimisation, without PI.
@@ -109,6 +118,8 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work p4sim \
   amd64.
 - The GitHub workflow `.github/workflows/docker.yml` builds the image with
   `NS3_FILTER=p4sim` and runs `test/run-tests.sh` for every pull request that
-  changes more than documentation (Markdown files, `doc/`, the licenses). Pushes
-  to `main` and a weekly run keep the layers in the GitHub Actions cache, so a
-  pull request usually compiles only P4sim.
+  changes more than documentation (Markdown files, `doc/`, the licenses): with
+  ns-3.39, ns-3.49, and Unison 3.39 with `NS3_MTP=yes`, where every suite and
+  example must be built (`run-tests.sh --no-skip`). Pushes to `main` and a weekly
+  run keep the layers in the GitHub Actions cache, so a pull request usually
+  compiles only P4sim.

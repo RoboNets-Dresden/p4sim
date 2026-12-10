@@ -20,7 +20,8 @@ No environment variable is needed, and suites can run in parallel.
 `p4-packet`). The first seven do not need BMv2. In an ns-3 of
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) configured with
 `--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 347 test cases;
-`run-tests.sh` skips it in any other ns-3.
+`run-tests.sh` skips it in any other ns-3. `run-tests.sh --no-skip` fails on
+a suite or an example that is not built, as the CI's job with Unison does.
 
 | Suite | Checks |
 |---|---|

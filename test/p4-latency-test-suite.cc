@@ -1691,26 +1691,37 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
 /**
  * \ingroup p4sim-tests
  * The calls of the runtime CLI run in a thread of BMv2's Thrift server, outside
- * the simulation. With a simulator that has a clock per thread (Unison for
- * ns-3), they must not schedule or cancel events: it has no events for that
- * thread. The test puts its switch into that mode (P4SwitchCore::HasThreadClocks(),
- * which it may set as a friend), on the default simulator, which counts the
- * calls. At 5 ms, after S1 ... S4 are learned, the CLI reads the time
- * (get_time_elapsed, get_time_since_epoch), removes the learned entries
- * (table_delete of S2, table_clear, reset_state), loads the same program and
- * asks for the swap. No call reaches the simulator's events; the swap waits for
- * the next packet, S5 at 6 ms, which the new program learns.
+ * the simulation, which usually keeps running. They must not schedule or cancel
+ * events: a simulator with a clock per thread (Unison for ns-3) has no events
+ * for that thread, and the default simulator's events are not safe from another
+ * thread. Here the simulation waits for the CLI (ExecuteCliCommands()), so the
+ * test checks the calls, not a race; ThreadSanitizer finds the race. The test
+ * runs on the default simulator, which counts the calls, once as it
+ * is and once with its switch in the mode of a clock per thread
+ * (P4SwitchCore::HasThreadClocks(), which it may set as a friend). At 5 ms,
+ * after S1 ... S4 are learned, the CLI reads the time (get_time_elapsed,
+ * get_time_since_epoch), removes the learned entries (table_delete of S2,
+ * table_clear, reset_state), loads the same program and asks for the swap. No
+ * call reaches the simulator's events, and the learning table counts no
+ * removed entry; the swap waits for the next packet, S5 at 6 ms, which the new
+ * program learns.
  */
 class P4RuntimeCallTestCase : public TestCase
 {
   public:
-    P4RuntimeCallTestCase()
-        : TestCase("Runtime CLI with a clock per thread: reading the time, removing learned "
-                   "entries and a swap use no simulator event")
+    /// \param threadClocks whether the switch takes the mode of a clock per thread
+    explicit P4RuntimeCallTestCase(bool threadClocks)
+        : TestCase(std::string("Runtime CLI ") +
+                   (threadClocks ? "with a clock per thread" : "on the default simulator") +
+                   ": reading the time, removing learned entries and a swap use no simulator "
+                   "event"),
+          m_threadClocks(threadClocks)
     {
     }
 
   private:
+    bool m_threadClocks; ///< whether the switch takes the mode of a clock per thread
+
     void DoRun() override
     {
         Simulator::Destroy();
@@ -1728,7 +1739,7 @@ class P4RuntimeCallTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(core->HasThreadClocks(),
                               false,
                               "The default simulator has a clock per thread");
-        core->m_threadClocks = true;
+        core->m_threadClocks = m_threadClocks;
         P4LearningTable* table = core->GetLearningTable();
         NS_TEST_ASSERT_MSG_EQ((table != nullptr), true, "No learning table");
 
@@ -2345,6 +2356,7 @@ static class P4LatencyTestSuite : public TestSuite
         {
             AddTestCase(new LearningControlPlaneRemovalTestCase(mode), P4SIM_TEST_QUICK);
         }
-        AddTestCase(new P4RuntimeCallTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new P4RuntimeCallTestCase(true), P4SIM_TEST_QUICK);
+        AddTestCase(new P4RuntimeCallTestCase(false), P4SIM_TEST_QUICK);
     }
 } g_p4LatencyTestSuite;

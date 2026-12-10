@@ -10,6 +10,7 @@
 
 #include <bm/bm_sim/match_tables.h>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,14 @@ class P4SwitchCore;
  * for the lifetime is removed. On the data-plane path the entry is installed
  * when the switch processes the digest, so the next frame sees it; on the
  * control-plane path, the control-plane delay later.
+ *
+ * A runtime call (P4SwitchCore::GetRuntimeCallSwitch()) runs in a thread of
+ * BMv2's Thrift server while the simulation runs. The table takes its calls
+ * under a lock, which a call that removes entries from BMv2 holds across the
+ * removal (LockControlPlane()). A runtime call only marks the entries that the
+ * table forgets, and the simulation erases them and cancels their aging at the
+ * table's next event (Sweep()), so that only the simulation uses the
+ * simulator's events.
  */
 class P4LearningTable
 {
@@ -108,6 +117,15 @@ class P4LearningTable
      */
     void OnTableCleared(const std::string& table);
 
+    /**
+     * \brief Hold the table's lock across a call that removes entries from
+     * BMv2 and then tells the table (P4SwitchCore::mt_delete_entry(),
+     * mt_clear_entries(), reset_state()): the simulation learns no entry
+     * between the two, which the table would then forget while BMv2 holds it
+     * \return the lock
+     */
+    std::unique_lock<std::recursive_mutex> LockControlPlane();
+
     P4LearningTable(const P4LearningTable&) = delete;
     P4LearningTable& operator=(const P4LearningTable&) = delete;
 
@@ -119,6 +137,7 @@ class P4LearningTable
         bm::entry_handle_t handle{0};    ///< its handle in the BMv2 table
         Time lastSeen;                   ///< when it was installed or refreshed
         EventId expiry;                  ///< its aging
+        bool forgotten{false};           ///< a runtime call forgot it; see Sweep()
     };
 
     /// Install or refresh the entry of a digest
@@ -144,23 +163,31 @@ class P4LearningTable
     /// (Re)start the aging of an entry
     void StartAging(const std::string& key, Entry& entry);
 
+    /// Mark an entry forgotten; Sweep() erases it
+    void MarkForgotten(Entry& entry);
+
     /**
-     * Cancel the aging of an entry that the table forgets. A runtime call runs
-     * outside the simulation (P4SwitchCore::GetRuntimeCallSwitch()); with a
-     * simulator that has a clock per thread (P4SwitchCore::HasThreadClocks()) it
-     * must not use the simulator's events: then the next digest or the destructor
-     * cancels it, and until then Age() finds the key gone, or refreshed.
-     * \param expiry the aging
+     * Erase the entries marked forgotten, and cancel their aging. A runtime call
+     * runs outside the simulation, so it only marks them: then this does
+     * nothing, and the table's next event of the simulation (a digest, Apply(),
+     * Age()) erases them; Forget() and OnEntryDeleted() in the simulation erase
+     * them at once. The destructor cancels the aging of every entry. Under the
+     * lock.
      */
-    void CancelExpiry(const EventId& expiry);
+    void Sweep();
 
     P4SwitchCore& m_core;                   ///< the switch
     Config m_config;                        ///< the table and the limits
     std::map<std::string, Entry> m_entries; ///< by key
+    uint32_t m_nForgotten{0};               ///< the entries marked forgotten in m_entries
     std::vector<EventId> m_pending;         ///< digests on their way (control-plane path)
-    std::vector<EventId> m_staleExpiries;   ///< see CancelExpiry()
     uint64_t m_evictions{0};                ///< see GetNEvictions()
     uint64_t m_rejected{0};                 ///< see GetNRejected()
+    /// Held by each call, and across a removal in BMv2 (LockControlPlane());
+    /// recursive, since calls nest: Remove() deletes the entry in BMv2, which
+    /// reports it back (OnEntryDeleted()), OnDigest() runs Apply(), and
+    /// OnTableCleared() runs Forget()
+    mutable std::recursive_mutex m_mutex;
 };
 
 } // namespace ns3

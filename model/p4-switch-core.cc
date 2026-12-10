@@ -662,11 +662,19 @@ P4SwitchCore::swap_configs()
     return bm::RuntimeInterface::SUCCESS;
 }
 
+std::unique_lock<std::recursive_mutex>
+P4SwitchCore::LockLearningTable()
+{
+    return m_learningTable ? m_learningTable->LockControlPlane()
+                           : std::unique_lock<std::recursive_mutex>();
+}
+
 bm::MatchErrorCode
 P4SwitchCore::mt_delete_entry(bm::cxt_id_t cxt_id,
                               const std::string& table_name,
                               bm::entry_handle_t handle)
 {
+    std::unique_lock<std::recursive_mutex> learning = LockLearningTable();
     bm::MatchErrorCode rc = bm::SwitchWContexts::mt_delete_entry(cxt_id, table_name, handle);
     if (rc == bm::MatchErrorCode::SUCCESS && cxt_id == 0 && m_learningTable)
     {
@@ -680,6 +688,7 @@ P4SwitchCore::mt_clear_entries(bm::cxt_id_t cxt_id,
                                const std::string& table_name,
                                bool reset_default_entry)
 {
+    std::unique_lock<std::recursive_mutex> learning = LockLearningTable();
     bm::MatchErrorCode rc =
         bm::SwitchWContexts::mt_clear_entries(cxt_id, table_name, reset_default_entry);
     if (rc == bm::MatchErrorCode::SUCCESS && cxt_id == 0 && m_learningTable)
@@ -703,6 +712,7 @@ P4SwitchCore::reset_state()
     // its groups stay in use and BMv2's fault remains: then reading the groups
     // of that action profile would write past the end of a vector, so it is
     // left alone until a new program is loaded (m_staleGroupHandles).
+    std::unique_lock<std::recursive_mutex> learning = LockLearningTable();
     Json::Value root;
     Json::CharReaderBuilder reader;
     std::string errors;

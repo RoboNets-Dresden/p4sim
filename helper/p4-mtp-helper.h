@@ -78,7 +78,8 @@ class P4MtpHelper
      *
      * The events at time 0, such as the start of the devices, run now, in their
      * order, as in Unison's own partition. Ends the simulation if Enable() did
-     * not choose Unison's simulator, or if it runs a second time.
+     * not choose Unison's simulator, if it runs a second time, or in an event,
+     * once Simulator::Run() has started.
      *
      * \param minLookahead see GetSystems()
      * \return the number of systems

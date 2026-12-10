@@ -55,9 +55,10 @@ using namespace ns3;
 namespace
 {
 
-/// What a host received. Each host has its own: Unison runs the hosts of
-/// different systems in different threads, which must not write one counter
-struct Received
+/// What a host received. Each host has its own, on a cache line of its own:
+/// Unison runs the hosts of different systems in different threads, which must
+/// not write one counter, and would slow each other down on one cache line
+struct alignas(64) Received
 {
     uint64_t packets{0}; ///< packets
     int64_t timeSum{0};  ///< sum of their arrival times, in ns

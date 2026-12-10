@@ -191,6 +191,14 @@ P4MtpHelper::Partition(Time minLookahead)
     NS_ABORT_MSG_IF(g_partitioned,
                     "P4MtpHelper::Partition(): the network is partitioned already; call it "
                     "once, right before Simulator::Run()");
+    // Before Simulator::Run(), the main thread is in Unison's public logical
+    // process at time 0, and no event has run. An event that calls this would
+    // replace the logical processes that run it, and give the pending events
+    // later times: Schedule() takes a delay from now.
+    NS_ABORT_MSG_IF(!Simulator::Now().IsZero() || MtpInterface::GetSystem()->GetEventCount() > 0,
+                    "P4MtpHelper::Partition(): the simulation has started (now "
+                        << Simulator::Now().As(Time::S)
+                        << "); call it once, right before Simulator::Run()");
     const std::vector<uint32_t> systems = GetSystems(minLookahead);
     NS_ABORT_MSG_IF(systems.empty(), "P4MtpHelper::Partition(): there are no nodes");
     for (uint32_t id = 0; id < systems.size(); id++)

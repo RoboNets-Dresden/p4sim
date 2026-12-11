@@ -48,12 +48,35 @@ class P4P2PChannel : public Channel
 
     /**
      * \brief Transmit a packet over this channel
+     *
+     * In an ns-3 configured with --enable-mpi and with MPI enabled
+     * (MpiInterface::Enable()), a packet to a node of another MPI process (rank,
+     * Node::GetSystemId()) goes there through MPI (MpiInterface::SendPacket()),
+     * and arrives at the same time as on a link inside one process. It stops
+     * the simulation with a message if its serialized size does not fit into
+     * one MPI message of ns-3 (2000 bytes with a header of 16, or 24 with the
+     * null message simulator), or if the device at the other end cannot receive
+     * it (EnableMpi()).
+     *
      * \param p Packet to transmit
      * \param src Source CustomP2PNetDevice
      * \param txTime Transmit time to apply
      * \returns true if successful (currently always true)
      */
     virtual bool TransmitStart(Ptr<const Packet> p, Ptr<CustomP2PNetDevice> src, Time txTime);
+
+    /**
+     * \brief Let packets between the two ends of this link cross MPI processes
+     *
+     * If MPI is enabled (MpiInterface::Enable()) and the two nodes of the link
+     * are in different ranks (Node::GetSystemId()), this adds an MpiReceiver to
+     * each of the two devices that has none, so that a rank receives the
+     * packets that the other one sends. Every rank must call it for the same
+     * links: each one builds the whole network. P4PointToPointHelper::Install()
+     * calls it. It does nothing otherwise, or in an ns-3 configured without
+     * --enable-mpi.
+     */
+    void EnableMpi();
 
     /**
      * \brief Get number of devices on this channel

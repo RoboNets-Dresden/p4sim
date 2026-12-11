@@ -271,6 +271,8 @@ P4PointToPointHelper::Install(Ptr<Node> a, Ptr<Node> b)
 
     devA->Attach(channel);
     devB->Attach(channel);
+    // Nodes of two MPI processes (ranks): packets cross them through MPI
+    channel->EnableMpi();
     container.Add(devA);
     container.Add(devB);
 

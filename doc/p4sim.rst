@@ -191,8 +191,11 @@ Scope and Limitations
   ``P2P_AND_ETHERNET_LINKS`` it cuts switched-Ethernet links too.  With
   Unison, a runtime call through Thrift reads the time at which the switch
   last read the clock, since Unison has no clock for the thread of the Thrift
-  server.  A parallel simulation is an option that the program chooses; with
-  |ns3|'s default simulator, none of this applies.
+  server.  With ``--enable-mpi``, a P4 point-to-point link between two MPI
+  processes (ranks) carries its packets through MPI, and a switch of another
+  rank starts no BMv2 (``examples/p4-mpi.cc``); Unison's hybrid simulator is
+  not supported yet.  A parallel simulation is an option that the program
+  chooses; with |ns3|'s default simulator, none of this applies.
 
 ``doc/TODO.md`` in the module lists the open items.
 

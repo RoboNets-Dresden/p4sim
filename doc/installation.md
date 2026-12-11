@@ -10,6 +10,7 @@ Ubuntu 24.04 and 26.04.
 - [Install step by step](#install-step-by-step), with the P4 tools of p4lang/tutorials
 - [Several threads: Unison for ns-3](#several-threads-unison-for-ns-3), an option
   for simulations that need the speed
+- [Several processes: MPI](#several-processes-mpi), another one
 - [Install in a virtual machine](#install-in-a-virtual-machine)
 - [Check the installation](#check-the-installation)
 - [Where P4sim finds the P4 files](#where-p4sim-finds-the-p4-files)
@@ -250,6 +251,34 @@ pat = re.compile(r"(\w+)\.add_argument\(\s*'(\w+)',\s*(?:help='[^']*',\s*)?"
 open(path, "w").write(pat.sub(r"\1.set_defaults(\2=True)", src))
 EOF
 ```
+
+---
+
+## Several processes: MPI
+
+ns-3's distributed simulators run a network in several processes (ranks), on one
+machine or several, which exchange packets through MPI. It is another option for
+simulations that need the speed; P4sim does not need it. P4sim's support is
+tested with ns-3.39 and ns-3.49 and OpenMPI 4.1. Install MPI and configure your
+ns-3 tree with `--enable-mpi` as well:
+
+```bash
+sudo apt-get install -y openmpi-bin libopenmpi-dev
+cd ~/workdir/ns3.39
+./ns3 configure --enable-mpi --enable-tests --enable-examples
+./ns3 build
+./ns3 run p4-mpi --command-template="mpiexec -n 4 %s"
+```
+
+`--enable-mpi` builds P4sim's P4 point-to-point links between ranks, its test
+suite `p4-mpi` and the example `p4-mpi`; [switch.md](switch.md#parallel-simulators)
+shows how a program uses them. Without `--enable-mpi`, P4sim builds and runs as
+before. OpenMPI's `mpiexec` starts no more ranks than the machine has cores
+unless it gets `--oversubscribe` (or `OMPI_MCA_rmaps_base_oversubscribe=1` is
+set, which the test suite needs on a machine with fewer than 3 cores), and runs
+as root, as in a Docker container, only with
+`OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`. Unison's hybrid
+simulator (`--enable-mtp` with `--enable-mpi`) is not supported yet.
 
 ---
 

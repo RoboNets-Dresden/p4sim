@@ -47,6 +47,10 @@
 #include "ns3/switched-ethernet-channel.h"
 #include "ns3/uinteger.h"
 
+#ifdef NS3_MPI
+#include "ns3/mpi-interface.h"
+#endif
+
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -428,6 +432,49 @@ P4SwitchNetDevice::DoInitialize()
             channel->CheckOneSystem();
         }
     }
+
+#ifdef NS3_MPI
+    // With MPI, every process (rank) builds the whole network but simulates
+    // only the nodes of its rank
+    if (MpiInterface::IsEnabled())
+    {
+        // Only point-to-point links connect ranks; a bridge port on another
+        // channel (CSMA) must have all its nodes in the rank of the switch
+        for (uint32_t port = 0; port < m_bridgePorts.size(); port++)
+        {
+            const Ptr<NetDevice>& device = m_bridgePorts[port];
+            Ptr<Channel> channel = device ? device->GetChannel() : nullptr;
+            if (!channel || device->IsPointToPoint())
+            {
+                continue;
+            }
+            for (std::size_t i = 0; i < channel->GetNDevices(); i++)
+            {
+                Ptr<Node> node = channel->GetDevice(i)->GetNode();
+                NS_ABORT_MSG_IF(node && node->GetSystemId() != m_node->GetSystemId(),
+                                "Port " << port << " of the switch of node " << m_node->GetId()
+                                        << " (rank " << m_node->GetSystemId() << ") is on a "
+                                        << channel->GetInstanceTypeId().GetName() << " with node "
+                                        << node->GetId() << " (rank " << node->GetSystemId()
+                                        << "), but only point-to-point links connect MPI "
+                                           "processes. Put both nodes into one rank, or connect "
+                                           "them with a P4 point-to-point link "
+                                           "(P4PointToPointHelper).");
+            }
+        }
+        // A switch of another rank needs no P4 core here: no BMv2, no Thrift
+        // port (an explicit ThriftPort would clash between the ranks of one
+        // machine), and no flow table
+        if (m_node->GetSystemId() != MpiInterface::GetSystemId())
+        {
+            NS_LOG_INFO("Switch of node " << m_node->GetId() << " in rank " << m_node->GetSystemId()
+                                          << ": not simulated in rank "
+                                          << MpiInterface::GetSystemId());
+            NetDevice::DoInitialize();
+            return;
+        }
+    }
+#endif
 
     // NIC / passthrough mode: no JSON configured, no P4 core needed.
     if (m_jsonPath.empty())

@@ -494,7 +494,9 @@ class P4SwitchNetDevice : public NetDevice
 
     /**
      * \brief Pass the BMv2 options of this device (BmLogLevel, ThriftPort) and
-     *        its PipelineDelay to its P4 core, before the core loads the P4 JSON.
+     *        its PipelineDelay to its P4 core, before the core loads the P4 JSON,
+     *        and give it its learning table (LearningTable), before a runtime
+     *        call can reach it.
      * \param core the P4 core created by DoInitialize()
      */
     void ConfigureCore(P4SwitchCore& core) const;

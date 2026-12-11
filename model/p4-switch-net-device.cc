@@ -152,7 +152,7 @@ P4SwitchNetDevice::GetTypeId()
                           "flow table with FlowTableLoader Cli, a file that only the CLI can "
                           "run, P4SwitchCore::ExecuteCliCommands()) starts it anyway. A "
                           "running server holds 5 more file descriptors and a thread until "
-                          "the process ends.",
+                          "the switch is destroyed (Dispose()).",
                           BooleanValue(false),
                           MakeBooleanAccessor(&P4SwitchNetDevice::m_startThriftServer),
                           MakeBooleanChecker())
@@ -597,36 +597,6 @@ P4SwitchNetDevice::DoInitialize()
         GetCore()->StartThriftServer(); // no-op if a runtime CLI started it
     }
 
-    if (!m_learningTableName.empty())
-    {
-        NS_ABORT_MSG_IF(m_learningActionName.empty(), "LearningTable needs a LearningAction");
-        P4LearningTable::Config config;
-        config.table = m_learningTableName;
-        config.action = m_learningActionName;
-        if (m_targetProfile)
-        {
-            config.capacity = m_targetProfile->tableCapacity;
-            config.evictOldest = m_targetProfile->evictOldest;
-            config.lifetime = m_targetProfile->entryLifetime;
-            config.dataPlane =
-                m_targetProfile->learningPath != TargetProfile::LearningPath::CONTROL_PLANE;
-        }
-        if (!config.dataPlane)
-        {
-            config.controlPlaneDelay = m_controlPlaneDelay;
-            if (m_controlPlaneDelay.IsStrictlyNegative())
-            {
-                NS_ABORT_MSG_IF(!m_targetProfile->controlPlaneDelayGiven,
-                                "Target profile "
-                                    << m_targetProfile->name
-                                    << " learns through the control plane but gives no delay: "
-                                       "set the ControlPlaneDelay attribute");
-                config.controlPlaneDelay = m_targetProfile->controlPlaneDelay;
-            }
-        }
-        GetCore()->SetLearningTable(config);
-    }
-
     NetDevice::DoInitialize();
 }
 
@@ -637,8 +607,8 @@ P4SwitchNetDevice::DoDispose()
 
     // The callback points into the core deleted below.
     m_portTxDone = MakeNullCallback<void, uint32_t>();
-    // The Thrift server keeps running: stop the services before any part of the
-    // core is destroyed (a call that runs now finishes first)
+    // Stop the Thrift server before any part of the core is destroyed (a call
+    // that runs now finishes first)
     if (P4SwitchCore* core = GetCore())
     {
         core->StopThriftServices();
@@ -1400,6 +1370,38 @@ P4SwitchNetDevice::ConfigureCore(P4SwitchCore& core) const
     core.SetTransferBufferSize(m_transferBufferSize);
     core.SetTargetProfile(m_targetProfile);
     core.SetDropPort(m_dropPort);
+
+    // Before the flow table, which may start the Thrift server: a runtime call
+    // reads the learning table from the server's thread
+    if (!m_learningTableName.empty())
+    {
+        NS_ABORT_MSG_IF(m_learningActionName.empty(), "LearningTable needs a LearningAction");
+        P4LearningTable::Config config;
+        config.table = m_learningTableName;
+        config.action = m_learningActionName;
+        if (m_targetProfile)
+        {
+            config.capacity = m_targetProfile->tableCapacity;
+            config.evictOldest = m_targetProfile->evictOldest;
+            config.lifetime = m_targetProfile->entryLifetime;
+            config.dataPlane =
+                m_targetProfile->learningPath != TargetProfile::LearningPath::CONTROL_PLANE;
+        }
+        if (!config.dataPlane)
+        {
+            config.controlPlaneDelay = m_controlPlaneDelay;
+            if (m_controlPlaneDelay.IsStrictlyNegative())
+            {
+                NS_ABORT_MSG_IF(!m_targetProfile->controlPlaneDelayGiven,
+                                "Target profile "
+                                    << m_targetProfile->name
+                                    << " learns through the control plane but gives no delay: "
+                                       "set the ControlPlaneDelay attribute");
+                config.controlPlaneDelay = m_targetProfile->controlPlaneDelay;
+            }
+        }
+        core.SetLearningTable(config);
+    }
 }
 
 int

@@ -30,6 +30,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -40,6 +41,12 @@ namespace apache
 namespace thrift
 {
 class TProcessor;
+class TMultiplexedProcessor;
+
+namespace server
+{
+class TServer;
+} // namespace server
 } // namespace thrift
 } // namespace apache
 
@@ -187,14 +194,16 @@ class P4SwitchCore : public bm::Switch
     int GetThriftPort() const;
 
     /**
-     * @brief Stop the Thrift services of this switch; call it before the switch
-     *        is destroyed (P4SwitchNetDevice::DoDispose() does)
+     * @brief Stop the Thrift server of this switch; call it before the switch is
+     *        destroyed (P4SwitchNetDevice::DoDispose() does), not in a runtime call
      *
-     * BMv2 cannot stop the Thrift server of a switch: it runs until the process
-     * ends. Its services run each call only while the switch has not stopped
-     * them, and a call that runs when they are stopped finishes first. Afterwards
-     * the server answers every call with an error ("... destroyed"), so a runtime
-     * CLI that connects late does not reach the freed switch.
+     * The server takes no client any more, a call that runs now finishes first,
+     * and a call that arrives meanwhile is answered with an error ("...
+     * destroyed"). Then the server closes its port and its connections, and its
+     * threads end: a runtime CLI that comes later cannot connect, and never
+     * reaches the freed switch. The switch does not serve again:
+     * StartThriftServer() does nothing afterwards, also if the server had not
+     * started.
      */
     void StopThriftServices();
 
@@ -274,7 +283,8 @@ class P4SwitchCore : public bm::Switch
 
     /**
      * @brief Learn into a table of the P4 program from its digests (see
-     *        P4LearningTable)
+     *        P4LearningTable). Call it before the Thrift server starts: a runtime
+     *        call reads the learning table from the server's thread.
      * @param config the table and the target's limits
      */
     void SetLearningTable(const P4LearningTable::Config& config);
@@ -341,25 +351,28 @@ class P4SwitchCore : public bm::Switch
     void SetFlowTableLoader(P4SwitchNetDevice::FlowTableLoader loader);
 
     /**
-     * @brief Start the Thrift server of this switch, unless it runs already
+     * @brief Start the Thrift server of this switch, unless it was started or
+     *        stopped (StopThriftServices()) already
      *
      * A runtime CLI or controller of your own can then connect to
      * GetThriftPort(). The first runtime CLI that runs on the switch
      * (ExecuteCliCommands()) starts it too, and P4SwitchNetDevice does at
-     * start-up with its StartThriftServer attribute. BMv2 cannot stop the
-     * server: it runs until the process ends. Call it after
-     * InitializeSwitchFromP4Json(). Switches in several threads start their
-     * servers one after the other.
+     * start-up with its StartThriftServer attribute. Each switch has a server
+     * of its own, with its services only, which runs until
+     * StopThriftServices(). Call it after InitializeSwitchFromP4Json(). It
+     * returns once the server listens, and ends the simulation if the server
+     * cannot listen on the port. A server that fails later, or stops taking
+     * clients without StopThriftServices(), ends the process with a message.
      */
     void StartThriftServer();
 
     /**
-     * @brief Whether the Thrift server of this switch runs
+     * @brief Whether the Thrift server of this switch was started
      *
      * StartThriftServer() starts it, also the first runtime CLI that runs on
      * the switch (ExecuteCliCommands()).
      *
-     * @return true once it was started
+     * @return true once it was started, also after StopThriftServices()
      */
     bool IsThriftServerStarted() const;
 
@@ -459,10 +472,12 @@ class P4SwitchCore : public bm::Switch
      * @brief The switch whose runtime call this thread runs
      *
      * A runtime call (Thrift: the runtime CLI or a controller) runs in a thread
-     * of BMv2's Thrift server, outside the simulation. With a simulator that has
+     * of the switch's Thrift server, outside the simulation. With a simulator that has
      * a clock per thread (HasThreadClocks()), it must not schedule or cancel
-     * events, and it reads the time through SimulationNow(). The switch's events,
-     * in turn, may run in any thread of a parallel simulator.
+     * events, and it reads the time through SimulationNow(). With any other
+     * simulator, it must not schedule or cancel events either: they are not
+     * safe from another thread. The switch's events, in turn, may run in any
+     * thread of a parallel simulator.
      *
      * @return the switch, or nullptr outside a runtime call
      */
@@ -522,6 +537,8 @@ class P4SwitchCore : public bm::Switch
     // === Table entries of the runtime API (runtime CLI, P4RuntimeApi, P4Controller) ===
     // The learning table (SetLearningTable()) follows what the control plane
     // removes from its table, so that it does not keep entries BMv2 no longer has.
+    // These three calls hold its lock across BMv2's change, so that the
+    // simulation learns nothing in between (P4LearningTable::LockControlPlane()).
 
     /// @brief Delete an entry (runtime API); the learning table forgets it if it learned it
     bm::MatchErrorCode mt_delete_entry(bm::cxt_id_t cxt_id,
@@ -795,8 +812,10 @@ class P4SwitchCore : public bm::Switch
     /**
      * @brief Add the Thrift services of the target to the Thrift server of this
      * switch, such as "simple_switch" for the commands that simple_switch_CLI adds
-     * to the runtime CLI, with AddThriftService(). StartThriftServer() calls it
-     * after starting the server. The default adds none.
+     * to the runtime CLI, with AddThriftService() (not BMv2's
+     * bm_runtime::add_service(): the server of a switch does not use BMv2's
+     * processor). StartThriftServer() calls it before the server starts. The
+     * default adds none.
      */
     virtual void AddThriftServices();
 
@@ -1095,12 +1114,26 @@ class P4SwitchCore : public bm::Switch
     /**
      * @brief Register the Thrift services of this switch, guarded (see
      * StopThriftServices()): BMv2's "standard" and "simple_pre"/"simple_pre_lag",
-     * which the server added unguarded, and those of the target
-     * (AddThriftServices()). StartThriftServer() calls it once the server listens.
+     * and those of the target (AddThriftServices()). ServeThrift() calls it
+     * before the server's thread starts.
      */
     void GuardThriftServices();
 
+    /**
+     * @brief Run the Thrift server of this switch in a thread of its own, with
+     *        its services (GuardThriftServices()), and wait until it listens
+     * @param port the Thrift port
+     */
+    void ServeThrift(int port);
+
     uint64_t m_thriftId{0}; //!< ID of this switch's Thrift services; 0 = none
+    /// The services of the Thrift server, by name (AddThriftService())
+    std::shared_ptr<apache::thrift::TMultiplexedProcessor> m_thriftProcessor;
+    std::shared_ptr<apache::thrift::server::TServer> m_thriftServer; //!< see ServeThrift()
+    std::thread m_thriftThread; //!< runs m_thriftServer until StopThriftServices()
+    /// StopThriftServices() was called: the switch does not serve again, and the
+    /// server's thread tells a stop from a failure by it
+    std::atomic<bool> m_thriftStopped{false};
 
     /**
      * @brief Run the ingress pipeline on the next packet of the input buffer,
@@ -1274,6 +1307,11 @@ class P4SwitchCore : public bm::Switch
     uint64_t m_egressBusyDrops{0};                                //!< see GetEgressBusyDrops()
     std::set<std::string> m_warnings;                    //!< printed by WarnOnce()
     std::unique_ptr<P4LearningTable> m_learningTable;    //!< see SetLearningTable()
+
+    /// @return the lock of the learning table (P4LearningTable::LockControlPlane()),
+    ///         or no lock if the switch has none
+    std::unique_lock<std::recursive_mutex> LockLearningTable();
+
     /// The action profiles whose groups reset_state() could not delete, since
     /// a table_clear left them in use: BMv2 keeps their handles, and reading
     /// their groups would write past the end of a vector. load_new_config()

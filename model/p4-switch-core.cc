@@ -26,6 +26,7 @@
 #undef LOG_DEBUG
 
 #include "ns3/log.h"
+#include "ns3/node-list.h"
 #include "ns3/node.h"
 #include "ns3/p4-flow-table-loader.h"
 #include "ns3/p4-switch-core.h"
@@ -632,10 +633,12 @@ P4SwitchCore::swap_configs()
         return bm::SwitchWContexts::swap_configs();
     }
     m_swapPending = true;
-    // A runtime call runs outside the simulation: then the simulation swaps at
-    // the next packet event of this switch. Any other caller is an event of the
-    // simulation, which a parallel simulator may run in any of its threads.
-    if (GetRuntimeCallSwitch() == nullptr)
+    // A runtime call runs outside the simulation, and with a clock per thread
+    // an event of another system in another thread: then the simulation swaps
+    // at the next packet event of this switch. Any other caller is an event of
+    // the system of this switch, which a parallel simulator may run in any of
+    // its threads.
+    if (!IsOutsideOwnEvents())
     {
         TrySwap();
     }
@@ -2111,6 +2114,28 @@ bool
 P4SwitchCore::HasThreadClocks() const
 {
     return m_threadClocks;
+}
+
+bool
+P4SwitchCore::IsOutsideOwnEvents() const
+{
+    if (GetRuntimeCallSwitch() != nullptr)
+    {
+        return true;
+    }
+    if (!m_threadClocks)
+    {
+        return false;
+    }
+    // An event of a node of another system runs in another thread. An event
+    // without a node runs while the threads of the systems wait.
+    const uint32_t context = Simulator::GetContext();
+    Ptr<Node> node = m_switchNetDevice ? m_switchNetDevice->GetNode() : nullptr;
+    if (context == Simulator::NO_CONTEXT || !node || context >= NodeList::GetNNodes())
+    {
+        return false;
+    }
+    return NodeList::GetNode(context)->GetSystemId() != node->GetSystemId();
 }
 
 Ptr<Packet>

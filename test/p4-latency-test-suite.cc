@@ -34,7 +34,9 @@
  *   clears or resets.
  * - With a simulator that has a clock per thread (Unison for ns-3), the
  *   runtime CLI, outside the simulation, uses no simulator event when it reads
- *   the time, removes learned entries or asks for a swap.
+ *   the time, removes learned entries or asks for a swap; nor does an event of
+ *   another system, which runs in another thread, when it removes learned
+ *   entries or asks for a swap through the runtime API.
  */
 
 #include "ns3/bm-event-observer.h"
@@ -61,6 +63,7 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -1634,7 +1637,9 @@ class LearningControlPlaneRemovalTestCase : public TestCase
  * The default simulator, which counts the calls on its events from a thread
  * other than the one that created it: a simulator with a clock per thread
  * (Unison for ns-3) has no events for such a thread, as one of a switch's
- * Thrift server, and crashes.
+ * Thrift server, and crashes. It also counts those from the events of a node
+ * that stands for another system (SetOtherSystemNode()), which such a
+ * simulator runs in another thread.
  */
 class SimulationThreadCheck : public DefaultSimulatorImpl
 {
@@ -1646,6 +1651,12 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
                                 .SetParent<DefaultSimulatorImpl>()
                                 .SetGroupName("P4sim");
         return tid;
+    }
+
+    /// \param node the node whose events count as those of another thread
+    void SetOtherSystemNode(uint32_t node)
+    {
+        m_otherSystemNode = node;
     }
 
     /**
@@ -1702,10 +1713,12 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
     }
 
   private:
-    /// Count a call named \p name from another thread
+    /// Count a call named \p name from another thread, or from an event of the
+    /// node of another system
     void Check(const char* name) const
     {
-        if (std::this_thread::get_id() != m_thread)
+        if (std::this_thread::get_id() != m_thread ||
+            (m_otherSystemNode != Simulator::NO_CONTEXT && GetContext() == m_otherSystemNode))
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_otherThreadCalls++ == 0)
@@ -1716,6 +1729,7 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
     }
 
     std::thread::id m_thread{std::this_thread::get_id()}; ///< the simulation's thread
+    uint32_t m_otherSystemNode{Simulator::NO_CONTEXT};    ///< see SetOtherSystemNode()
     mutable std::mutex m_mutex;                           ///< for the two below
     mutable uint32_t m_otherThreadCalls{0};               ///< calls from another thread
     mutable std::string m_first;                          ///< the first of them
@@ -1821,6 +1835,133 @@ class P4RuntimeCallTestCase : public TestCase
         NS_TEST_EXPECT_MSG_EQ(status, 0, "simple_switch_CLI failed");
         NS_TEST_EXPECT_MSG_EQ(afterCli, 0, "The learning table kept removed entries");
         NS_TEST_EXPECT_MSG_EQ(pendingAfterCli, true, "The runtime call swapped at once");
+        NS_TEST_EXPECT_MSG_EQ(core->IsSwapPending(), false, "The swap never happened");
+        NS_TEST_EXPECT_MSG_EQ(table->GetNEntries(), 1, "S5 was not learned");
+        Simulator::Destroy();
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * With a simulator that has a clock per thread (Unison for ns-3), an event of a
+ * node of another system, such as a P4Controller callback that a switch of that
+ * system raised, runs in another thread. When it changes a switch, it must not
+ * schedule or cancel the switch's events: it acts as a runtime call
+ * (P4SwitchCore::IsOutsideOwnEvents()). The test runs on the default
+ * simulator, once with its switch in the mode of a clock per thread
+ * (P4SwitchCore::HasThreadClocks()) and once as it is; a node of system 1
+ * stands for the other system, and the simulator counts the calls on its
+ * events from the events of that node. At 5 ms, after S1 ... S4 are learned,
+ * an event of that node removes learned entries through the runtime API (the
+ * entry of S2, then the table), loads the same program and asks for the swap;
+ * the learning table no longer counts the removed entries. With a clock per
+ * thread, the event uses no simulator event, and the swap waits for the next
+ * packet, S5 at 6 ms, which the new program learns. On the default simulator,
+ * which runs every event in one thread, the event cancels the aging of the
+ * removed entries and swaps at once, as before.
+ */
+class P4OtherSystemCallTestCase : public TestCase
+{
+  public:
+    /// \param threadClocks whether the switch takes the mode of a clock per thread
+    explicit P4OtherSystemCallTestCase(bool threadClocks)
+        : TestCase(std::string("An event of another system ") +
+                   (threadClocks ? "with a clock per thread: removing learned entries and a "
+                                   "swap use no event of the switch"
+                                 : "on the default simulator: removing learned entries and a "
+                                   "swap use the switch's events at once")),
+          m_threadClocks(threadClocks)
+    {
+    }
+
+  private:
+    bool m_threadClocks; ///< whether the switch takes the mode of a clock per thread
+
+    void DoRun() override
+    {
+        Simulator::Destroy();
+        Ptr<SimulationThreadCheck> simulator = CreateObject<SimulationThreadCheck>();
+        Simulator::SetImplementation(simulator);
+
+        Setup setup;
+        setup.json = "cut_through/l2_switch_v1model.json";
+        setup.flowTable = "cut_through/flowtable_3ports.txt";
+        setup.profile = "cut-through-reference";
+        setup.learning = true;
+        setup.enableSwap = true;
+        Network net = Build(setup); // the switch and the hosts are in system 0
+        P4SwitchCore* core = net.sw->GetCore();
+        core->m_threadClocks = m_threadClocks;
+        P4LearningTable* table = core->GetLearningTable();
+        NS_TEST_ASSERT_MSG_EQ((table != nullptr), true, "No learning table");
+        Ptr<Node> other = CreateObject<Node>(1);
+        simulator->SetOtherSystemNode(other->GetId());
+        std::ifstream file(GetP4TestPath() + "/" + setup.json);
+        const std::string program((std::istreambuf_iterator<char>(file)),
+                                  std::istreambuf_iterator<char>());
+        NS_TEST_ASSERT_MSG_EQ(program.empty(), false, "Cannot read " << setup.json);
+
+        auto source = [](int i) {
+            std::ostringstream text;
+            text << "00:00:00:00:01:0" << i;
+            return Mac48Address(text.str().c_str());
+        };
+        for (int i = 1; i <= 4; i++)
+        {
+            Simulator::Schedule(MilliSeconds(i), &SendFrom, net.hosts[0], source(i), 60);
+        }
+        const std::string dmac = "MyIngress.dmac";
+        bool outside = false;
+        uint32_t learned = 0;
+        int status = -1;
+        uint32_t afterCall = 0;
+        bool pendingAfterCall = false;
+        Simulator::ScheduleWithContext(other->GetId(), MilliSeconds(5), [&]() {
+            outside = core->IsOutsideOwnEvents();
+            learned = table->GetNEntries();
+            uint8_t mac[6];
+            source(2).CopyTo(mac);
+            std::vector<bm::MatchKeyParam> match = {
+                bm::MatchKeyParam(bm::MatchKeyParam::Type::EXACT,
+                                  std::string(reinterpret_cast<char*>(mac), 6))};
+            P4RuntimeApi api(*core);
+            bm::MatchTable::Entry entry;
+            status = api.GetEntryFromKey(dmac, match, &entry);
+            status |= api.DeleteFlowEntry(dmac, entry.handle);
+            status |= api.ClearFlowTableEntries(dmac, false);
+            status |= api.LoadNewConfig(program);
+            status |= api.SwapConfigs();
+            afterCall = table->GetNEntries();
+            pendingAfterCall = core->IsSwapPending();
+        });
+        Simulator::Schedule(MilliSeconds(6), &SendFrom, net.hosts[0], source(5), 60);
+        Simulator::Stop(MilliSeconds(7));
+        Simulator::Run();
+
+        std::string first;
+        const uint32_t calls = simulator->GetNOtherThreadCalls(&first);
+        NS_TEST_EXPECT_MSG_EQ(outside, m_threadClocks, "The event of system 1 is outside or not");
+        NS_TEST_EXPECT_MSG_EQ(learned, 4, "S1 ... S4 were not learned");
+        NS_TEST_EXPECT_MSG_EQ(status, 0, "A call of the runtime API failed");
+        NS_TEST_EXPECT_MSG_EQ(afterCall, 0, "The learning table kept removed entries");
+        if (m_threadClocks)
+        {
+            NS_TEST_EXPECT_MSG_EQ(
+                calls,
+                0,
+                "The event of another system used an event, first Simulator::" << first);
+            NS_TEST_EXPECT_MSG_EQ(pendingAfterCall, true, "The event of another system swapped");
+        }
+        else
+        {
+            NS_TEST_EXPECT_MSG_GT(calls, 0, "The event did not cancel the aging of the entries");
+            NS_TEST_EXPECT_MSG_EQ(pendingAfterCall, false, "The swap did not take place at once");
+        }
         NS_TEST_EXPECT_MSG_EQ(core->IsSwapPending(), false, "The swap never happened");
         NS_TEST_EXPECT_MSG_EQ(table->GetNEntries(), 1, "S5 was not learned");
         Simulator::Destroy();
@@ -2394,5 +2535,7 @@ static class P4LatencyTestSuite : public TestSuite
         }
         AddTestCase(new P4RuntimeCallTestCase(true), P4SIM_TEST_QUICK);
         AddTestCase(new P4RuntimeCallTestCase(false), P4SIM_TEST_QUICK);
+        AddTestCase(new P4OtherSystemCallTestCase(true), P4SIM_TEST_QUICK);
+        AddTestCase(new P4OtherSystemCallTestCase(false), P4SIM_TEST_QUICK);
     }
 } g_p4LatencyTestSuite;

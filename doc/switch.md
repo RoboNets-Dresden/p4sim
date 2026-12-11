@@ -77,7 +77,8 @@ anything. Each switch with its switched-Ethernet hosts becomes a system, and so
 does each node of a network of P4 point-to-point links. The more systems and the
 longer the delays between them, the less the threads wait for each other; a
 network of one system gains nothing. Callbacks that a `P4Controller` gets from
-switches of different systems run in different threads at once.
+switches of different systems run in different threads at once; one that
+changes a switch of another system acts as a runtime call (below).
 
 `P4MtpHelper::Partition(minLookahead, P4MtpHelper::P2P_AND_ETHERNET_LINKS)` lets
 a switched-Ethernet link with a delay (of at least `minLookahead`) connect two
@@ -105,7 +106,10 @@ simulator event: a learning table forgets the entries that it removes at once,
 and erases them and cancels their aging at its next event, in the simulation.
 A swap asked for in a runtime call takes place in the simulation, at the
 next packet event of the switch, as always; the switches start their Thrift
-servers one at a time.
+servers one at a time. With Unison's simulators, an event of one system that
+changes a switch of another system through the runtime API, such as a
+`P4Controller` callback, runs in the thread of its own system: it acts as a
+runtime call too (`P4SwitchCore::IsOutsideOwnEvents()`).
 
 ns-3's MPI simulators run the systems in several processes (ranks), on one
 machine or several. In an ns-3 configured with `--enable-mpi`

@@ -51,6 +51,7 @@ class TServer;
 } // namespace apache
 
 class P4RuntimeCallTestCase;
+class P4OtherSystemCallTestCase;
 class P4WarnOnceThreadsTestCase;
 
 namespace ns3
@@ -498,6 +499,23 @@ class P4SwitchCore : public bm::Switch
      */
     static P4SwitchCore* GetRuntimeCallSwitch();
 
+    /**
+     * @brief Whether the caller runs outside the events of this switch's system
+     *
+     * True in a runtime call (GetRuntimeCallSwitch()). With a simulator that has
+     * a clock per thread (HasThreadClocks()), also in an event of a node of
+     * another system, such as a P4Controller callback that a switch of another
+     * system raised: that event runs in another thread, and may neither
+     * schedule nor cancel the events of this switch. Such a caller changes the
+     * switch as a runtime call does: the learning table erases the entries
+     * it forgets at its next event, and a swap takes place at the next packet
+     * event of the switch. With any other simulator, only a runtime call is
+     * outside.
+     *
+     * @return whether the caller runs outside the events of this switch's system
+     */
+    bool IsOutsideOwnEvents() const;
+
     // === override ===
     /**
      * @brief [Deprecated] Receive a packet from the network, using ReceivePacket instead.
@@ -541,8 +559,9 @@ class P4SwitchCore : public bm::Switch
      * and the frames that arrive wait; after the swap they enter the pipeline in
      * their order, with the new program. simple_switch also takes no new packet
      * during a swap. A swap asked for in a runtime call, outside the simulation
-     * (GetRuntimeCallSwitch()), takes place in the simulation, at the next packet
-     * event of the switch.
+     * (GetRuntimeCallSwitch()), or in an event of another system that runs in
+     * another thread (IsOutsideOwnEvents()), takes place in the simulation, at
+     * the next packet event of the switch.
      *
      * @return SUCCESS if the swap is done or waits, otherwise the BMv2 error
      *         (CONFIG_SWAP_DISABLED, NO_ONGOING_SWAP)
@@ -1071,8 +1090,9 @@ class P4SwitchCore : public bm::Switch
     std::unordered_map<std::string, int> m_addressMap;
 
   private:
-    /// Puts its switch into the mode of a simulator with a clock per thread
+    /// Put their switch into the mode of a simulator with a clock per thread
     friend class ::P4RuntimeCallTestCase;
+    friend class ::P4OtherSystemCallTestCase;
     /// Calls WarnOnce() from several threads
     friend class ::P4WarnOnceThreadsTestCase;
 

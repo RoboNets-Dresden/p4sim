@@ -36,12 +36,15 @@ class P4SwitchCore;
  * control-plane path, the control-plane delay later.
  *
  * A runtime call (P4SwitchCore::GetRuntimeCallSwitch()) runs in a thread of
- * the Thrift server while the simulation runs. The table takes its calls
- * under a lock, which a call that removes entries from BMv2 holds across the
- * removal (LockControlPlane()). A runtime call only marks the entries that the
- * table forgets, and the simulation erases them and cancels their aging at the
- * table's next event (Sweep()), so that only the simulation uses the
- * simulator's events.
+ * the Thrift server while the simulation runs; with a clock per thread, so
+ * does an event of another system that changes the switch, such as a
+ * P4Controller callback of a switch of that system
+ * (P4SwitchCore::IsOutsideOwnEvents()). The table takes its calls under a
+ * lock, which a call that removes entries from BMv2 holds across the removal
+ * (LockControlPlane()). Such a call only marks the entries that the table
+ * forgets, and the events of the switch's system erase them and cancel their
+ * aging at the table's next event (Sweep()), so that only they use the
+ * switch's events.
  */
 class P4LearningTable
 {
@@ -168,11 +171,12 @@ class P4LearningTable
 
     /**
      * Erase the entries marked forgotten, and cancel their aging. A runtime call
-     * runs outside the simulation, so it only marks them: then this does
-     * nothing, and the table's next event of the simulation (a digest, Apply(),
-     * Age()) erases them; Forget() and OnEntryDeleted() in the simulation erase
-     * them at once. The destructor cancels the aging of every entry. Under the
-     * lock.
+     * runs outside the simulation, and with a clock per thread an event of
+     * another system in another thread (P4SwitchCore::IsOutsideOwnEvents()), so
+     * it only marks them: then this does nothing, and the table's next event
+     * (a digest, Apply(), Age()) erases them; Forget() and OnEntryDeleted() in
+     * an event of the switch's system erase them at once. The destructor
+     * cancels the aging of every entry. Under the lock.
      */
     void Sweep();
 

@@ -190,7 +190,9 @@ P4SwitchNetDevice::GetTypeId()
                           "Address that the Thrift server of the switch listens on: an IPv4 "
                           "or IPv6 address or a host name, such as 127.0.0.1 for this machine "
                           "alone. Empty (the default): all addresses, as BMv2's simple_switch. "
-                          "The runtime CLI that the switch runs connects to it.",
+                          "For a host name the server listens on one of its addresses only "
+                          "(an IPv6 one first), so prefer an IP address. The runtime CLI that "
+                          "the switch runs connects to it.",
                           StringValue(""),
                           MakeStringAccessor(&P4SwitchNetDevice::m_thriftAddress),
                           MakeStringChecker())

@@ -202,8 +202,10 @@ class P4SwitchCore : public bm::Switch
      *        BMv2's simple_switch does
      *
      * The runtime CLI that the switch runs (ExecuteCliCommands()) connects to
-     * this address. An address with other characters than letters, digits, '.',
-     * ':' and '-' ends the simulation.
+     * this address. For a host name, Thrift listens on one of its addresses only
+     * (an IPv6 one first): "localhost" may give ::1 alone, so prefer an IP
+     * address. An address with other characters than letters, digits, '.', ':'
+     * and '-' ends the simulation.
      */
     void SetThriftAddress(const std::string& address);
 

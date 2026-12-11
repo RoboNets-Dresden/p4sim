@@ -316,10 +316,12 @@ it starts; if a program other than P4sim takes the port meanwhile, the server ca
 bind it and the simulation ends with a message. `StartThriftServer` closes that gap.
 The server listens on all addresses, as BMv2's does, and takes calls without
 authentication: `ThriftAddress` `127.0.0.1` keeps it to this machine, and the
-CLI that the switch runs connects to that address. Each switch guards its
-services with a lock of its own, so a client that stops in the middle of a call,
-or does not read the reply, holds up only its own switch, until the switch stops
-its server and with it that call.
+CLI that the switch runs connects to that address. Give an IP address: for a
+host name, Thrift listens on one of its addresses only (an IPv6 one first), so
+`localhost` may mean `::1` alone, where a client of `127.0.0.1` cannot connect.
+Each switch guards its services with a lock of its own, so a client that stops
+in the middle of a call, or does not read the reply, holds up only its own
+switch, until the switch stops its server and with it that call.
 
 ## Queue schedulers
 

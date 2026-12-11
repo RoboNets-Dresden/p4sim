@@ -283,7 +283,8 @@ class P4SwitchCore : public bm::Switch
 
     /**
      * @brief Learn into a table of the P4 program from its digests (see
-     *        P4LearningTable)
+     *        P4LearningTable). Call it before the Thrift server starts: a runtime
+     *        call reads the learning table from the server's thread.
      * @param config the table and the target's limits
      */
     void SetLearningTable(const P4LearningTable::Config& config);
@@ -473,8 +474,10 @@ class P4SwitchCore : public bm::Switch
      * A runtime call (Thrift: the runtime CLI or a controller) runs in a thread
      * of the switch's Thrift server, outside the simulation. With a simulator that has
      * a clock per thread (HasThreadClocks()), it must not schedule or cancel
-     * events, and it reads the time through SimulationNow(). The switch's events,
-     * in turn, may run in any thread of a parallel simulator.
+     * events, and it reads the time through SimulationNow(). With any other
+     * simulator, it must not schedule or cancel events either: they are not
+     * safe from another thread. The switch's events, in turn, may run in any
+     * thread of a parallel simulator.
      *
      * @return the switch, or nullptr outside a runtime call
      */
@@ -534,6 +537,8 @@ class P4SwitchCore : public bm::Switch
     // === Table entries of the runtime API (runtime CLI, P4RuntimeApi, P4Controller) ===
     // The learning table (SetLearningTable()) follows what the control plane
     // removes from its table, so that it does not keep entries BMv2 no longer has.
+    // These three calls hold its lock across BMv2's change, so that the
+    // simulation learns nothing in between (P4LearningTable::LockControlPlane()).
 
     /// @brief Delete an entry (runtime API); the learning table forgets it if it learned it
     bm::MatchErrorCode mt_delete_entry(bm::cxt_id_t cxt_id,
@@ -1302,6 +1307,11 @@ class P4SwitchCore : public bm::Switch
     uint64_t m_egressBusyDrops{0};                                //!< see GetEgressBusyDrops()
     std::set<std::string> m_warnings;                    //!< printed by WarnOnce()
     std::unique_ptr<P4LearningTable> m_learningTable;    //!< see SetLearningTable()
+
+    /// @return the lock of the learning table (P4LearningTable::LockControlPlane()),
+    ///         or no lock if the switch has none
+    std::unique_lock<std::recursive_mutex> LockLearningTable();
+
     /// The action profiles whose groups reset_state() could not delete, since
     /// a table_clear left them in use: BMv2 keeps their handles, and reading
     /// their groups would write past the end of a vector. load_new_config()

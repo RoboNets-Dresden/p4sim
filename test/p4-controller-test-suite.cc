@@ -9,8 +9,12 @@
  * core. Also the commands that simple_switch_CLI adds to the runtime CLI, through
  * the "simple_switch" Thrift service, and those of psa_switch_CLI on a PSA switch,
  * through the "psa_switch" service. Switches that start their Thrift servers in
- * several threads at once each serve their own services.
+ * several threads at once each serve their own services. The server of a
+ * destroyed switch closes its connections and its port, and one that cannot
+ * take a client ends the process with a message.
  */
+
+#include "run-in-child.h"
 
 #include "ns3/core-module.h"
 #include "ns3/network-module.h"
@@ -22,9 +26,17 @@
 #include "ns3/test.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <memory>
+#include <netinet/in.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
 #include <thread>
+#include <unistd.h>
+#include <vector>
 
 using namespace ns3;
 
@@ -131,16 +143,24 @@ for rpc in [client.mirroring_session_delete, client.mirroring_session_get,
 }
 
 /**
- * Calls one RPC of a Thrift service on \p thriftPort: bm_get_config of
- * "standard" (what the runtime CLIs call first), or get_time_elapsed_us of
- * "simple_switch" or "psa_switch"; returns "ok" or "error <message>". The client
- * finds BMv2's Python modules as \p cli does (see DeletePsaMirroringSession()).
+ * The command of a client that calls one RPC of a Thrift service on \p thriftPort:
+ * bm_get_config of "standard" (what the runtime CLIs call first), or
+ * get_time_elapsed_us of "simple_switch" or "psa_switch". It prints "ok", "error
+ * <message>" (the service answered with an exception), "cannot connect", or
+ * "closed" (the server closed the connection). With \p goFile, it prints
+ * "connected" once it is, and calls when that file exists, or after 30 s at the
+ * latest, so that a test that fails does not leave it waiting. The client finds
+ * BMv2's Python modules as \p cli does (see DeletePsaMirroringSession()).
  */
 std::string
-CallThrift(const std::string& cli, int thriftPort, const std::string& service)
+ThriftCallCommand(const std::string& cli,
+                  int thriftPort,
+                  const std::string& service,
+                  const std::string& goFile = "")
 {
     const std::string script = R"py(
-import re, shutil, sys
+import logging, os, re, shutil, sys, time
+logging.disable(logging.CRITICAL)
 for line in open(shutil.which(sys.argv[1]) or "/dev/null"):
     folder = re.match(r"sys\.path\.append\(.(.+).\)", line.strip())
     if folder:
@@ -159,18 +179,99 @@ else:
     from pswitch_runtime import PsaSwitch as Service
     call = lambda client: client.get_time_elapsed_us()
 transport = TTransport.TBufferedTransport(TSocket.TSocket("localhost", int(sys.argv[2])))
-transport.open()
+try:
+    transport.open()
+except TTransport.TTransportException:
+    print("cannot connect")
+    sys.exit()
 client = Service.Client(TMultiplexedProtocol.TMultiplexedProtocol(
     TBinaryProtocol.TBinaryProtocol(transport), service))
+if len(sys.argv) > 4:
+    print("connected", flush=True)
+    for _ in range(3000):
+        if os.path.exists(sys.argv[4]):
+            break
+        time.sleep(0.01)
 try:
     call(client)
     print("ok")
 except TApplicationException as e:
     print("error", e.message)
+except (TTransport.TTransportException, OSError):
+    print("closed")
 )py";
-    return RunCommand("python3 -c '" + script + "' " + cli + " " + std::to_string(thriftPort) +
-                      " " + service + " 2>&1");
+    return "python3 -W ignore -c '" + script + "' " + cli + " " + std::to_string(thriftPort) + " " +
+           service + (goFile.empty() ? "" : " " + goFile) + " 2>&1";
 }
+
+/// Calls one RPC of a Thrift service; returns what the client prints (ThriftCallCommand())
+std::string
+CallThrift(const std::string& cli, int thriftPort, const std::string& service)
+{
+    return RunCommand(ThriftCallCommand(cli, thriftPort, service));
+}
+
+/// A client of ThriftCallCommand() that connects now and calls later
+class LaterThriftCall
+{
+  public:
+    /**
+     * Starts the client and waits until it is connected (Connected())
+     * \param cli the runtime CLI whose Python modules the client uses
+     * \param thriftPort the Thrift port
+     * \param service the Thrift service
+     * \param goFile the client calls when this file exists
+     */
+    LaterThriftCall(const std::string& cli,
+                    int thriftPort,
+                    const std::string& service,
+                    const std::string& goFile)
+        : m_pipe(popen(ThriftCallCommand(cli, thriftPort, service, goFile).c_str(), "r"))
+    {
+        char line[256];
+        if (m_pipe != nullptr && fgets(line, sizeof(line), m_pipe) != nullptr)
+        {
+            m_output = line;
+        }
+    }
+
+    ~LaterThriftCall()
+    {
+        if (m_pipe != nullptr)
+        {
+            pclose(m_pipe);
+        }
+    }
+
+    LaterThriftCall(const LaterThriftCall&) = delete;
+    LaterThriftCall& operator=(const LaterThriftCall&) = delete;
+
+    /// @return whether the client connected
+    bool Connected() const
+    {
+        return m_output == "connected\n";
+    }
+
+    /// @return what the client printed: after "connected", the result of its call
+    std::string Finish()
+    {
+        if (m_pipe != nullptr)
+        {
+            char buffer[256];
+            while (fgets(buffer, sizeof(buffer), m_pipe) != nullptr)
+            {
+                m_output += buffer;
+            }
+            pclose(m_pipe);
+            m_pipe = nullptr;
+        }
+        return m_output;
+    }
+
+  private:
+    FILE* m_pipe;         ///< the client's output
+    std::string m_output; ///< what it printed so far
+};
 
 /// Action data with a single value
 bm::ActionData
@@ -956,8 +1057,7 @@ class P4StartThriftServerTestCase : public P4TestCase
 /**
  * \ingroup p4sim-tests
  * StartThriftServer() of four switches in four threads at once, as a parallel
- * simulator may run them: each server points BMv2's bm_runtime::processor_ to
- * its own processor, so the switches start one after the other, and each port
+ * simulator may run them: each switch runs a server of its own, and each port
  * answers on the "simple_switch" service of its switch.
  */
 class P4ThriftStartThreadsTestCase : public P4TestCase
@@ -1000,12 +1100,12 @@ class P4ThriftStartThreadsTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
- * The Thrift server of a switch runs until the process ends: BMv2 cannot stop
- * it. A runtime CLI that connects after the switch was destroyed must get an
- * error and not reach the freed switch (before the fix, the test runner died
- * with SIGSEGV). Before, the CLI reads the clock of the switch, and a Thrift call
- * of the "standard" service succeeds; after, the CLI cannot get the P4 program
- * of the switch, and the call fails with "... destroyed".
+ * The Thrift server of a switch stops with the switch. No client may reach the
+ * freed switch (when BMv2's server kept running, the test runner died with
+ * SIGSEGV): neither one that connected before and calls after, nor a runtime
+ * CLI that comes after. Before, the CLI reads the clock of the switch, and a
+ * Thrift call of each service succeeds; after, a connection opened before is
+ * closed, and the CLI and a new client cannot connect.
  */
 class P4DestroyedSwitchThriftTestCase : public P4TestCase
 {
@@ -1022,8 +1122,8 @@ class P4DestroyedSwitchThriftTestCase : public P4TestCase
                                     const std::string& cli,
                                     const std::string& service,
                                     const std::string& json)
-        : P4TestCase(cli + ": the Thrift port of a destroyed " + archName +
-                     " switch answers with an error"),
+        : P4TestCase(cli + ": the Thrift server of a destroyed " + archName +
+                     " switch closes its connections and its port"),
           m_arch(arch),
           m_cli(cli),
           m_service(service),
@@ -1051,26 +1151,49 @@ class P4DestroyedSwitchThriftTestCase : public P4TestCase
                               std::string::npos,
                               m_cli << " should read the clock of the switch:\n"
                                     << out);
-        for (const std::string& service : {std::string("standard"), m_service})
+        const std::vector<std::string> services{"standard", m_service};
+        for (const std::string& service : services)
         {
             NS_TEST_EXPECT_MSG_EQ(CallThrift(m_cli, port, service),
                                   "ok\n",
                                   "The " << service << " service should answer");
         }
 
-        sw->Dispose(); // deletes the P4 core; its Thrift server keeps running
+        // Clients that connect now and call once the switch is destroyed
+        const std::string go = CreateTempDirFilename("go");
+        std::remove(go.c_str()); // left by an earlier run in the same folder
+        std::vector<std::unique_ptr<LaterThriftCall>> later;
+        for (const std::string& service : services)
+        {
+            later.push_back(std::make_unique<LaterThriftCall>(m_cli, port, service, go));
+            NS_TEST_ASSERT_MSG_EQ(later.back()->Connected(),
+                                  true,
+                                  "A client of " << service
+                                                 << " did not connect: " << later.back()->Finish());
+        }
+
+        sw->Dispose(); // deletes the P4 core and stops its Thrift server
         NS_TEST_ASSERT_MSG_EQ((sw->GetCore() == nullptr), true, "The switch was not destroyed");
 
+        std::ofstream(go).close();
+        for (size_t i = 0; i < services.size(); i++)
+        {
+            NS_TEST_EXPECT_MSG_EQ(later[i]->Finish(),
+                                  "connected\nclosed\n",
+                                  "The connection to " << services[i]
+                                                       << " should be closed with the switch");
+        }
+        std::remove(go.c_str());
         out = RunCli(m_cli, port, {"get_time_elapsed"});
-        NS_TEST_EXPECT_MSG_NE(out.find("Error when requesting JSON config from switch"),
+        NS_TEST_EXPECT_MSG_NE(out.find("Could not connect to thrift client on port"),
                               std::string::npos,
-                              m_cli << " should fail on the destroyed switch:\n"
+                              m_cli << " should not connect to the destroyed switch:\n"
                                     << out);
-        for (const std::string& service : {std::string("standard"), m_service})
+        for (const std::string& service : services)
         {
             NS_TEST_EXPECT_MSG_EQ(CallThrift(m_cli, port, service),
-                                  "error the P4sim switch of this Thrift port was destroyed\n",
-                                  "The " << service << " service should refuse the call");
+                                  "cannot connect\n",
+                                  "A client of " << service << " should not connect");
         }
     }
 
@@ -1078,6 +1201,78 @@ class P4DestroyedSwitchThriftTestCase : public P4TestCase
     std::string m_cli;     ///< the runtime CLI
     std::string m_service; ///< the Thrift service of the architecture
     std::string m_json;    ///< the P4 program
+};
+
+/**
+ * \ingroup p4sim-tests
+ * A Thrift server that stops taking clients without StopThriftServices() ends
+ * the process with a message, instead of closing its port while the
+ * simulation goes on. In a child process, a v1model switch starts its server,
+ * the process takes all its file descriptors but one, and a client connects
+ * with the last: the server's accept() fails (EMFILE), and its serve() returns.
+ */
+class P4ThriftServerFailureTestCase : public P4TestCase
+{
+  public:
+    P4ThriftServerFailureTestCase()
+        : P4TestCase("A Thrift server that cannot take a client ends the process with a message")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const std::string json = CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json");
+        const p4sim_test::ChildResult result = p4sim_test::RunInChild([json]() {
+            Simulator::Destroy();
+            Ptr<Node> node = CreateObject<Node>();
+            Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+            sw->SetAttribute("P4SwitchArch", UintegerValue(0));
+            sw->SetAttribute("JsonPath", StringValue(json));
+            sw->SetAttribute("StartThriftServer", BooleanValue(true));
+            sw->SetAttribute("BmLogLevel", StringValue("off"));
+            node->AddDevice(sw);
+            sw->Initialize();
+            const int port = sw->GetThriftPort();
+
+            // All file descriptors but one (at most 4096, not a large limit)
+            rlimit files{};
+            getrlimit(RLIMIT_NOFILE, &files);
+            files.rlim_cur = std::min<rlim_t>(files.rlim_cur, 4096);
+            setrlimit(RLIMIT_NOFILE, &files);
+            std::vector<int> taken;
+            for (int fd; (fd = dup(STDERR_FILENO)) >= 0;)
+            {
+                taken.push_back(fd);
+            }
+            if (taken.empty())
+            {
+                std::cout << "no file descriptor to take" << std::endl;
+                return;
+            }
+            close(taken.back());
+            const int client = socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons(static_cast<uint16_t>(port));
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            const bool connected =
+                client >= 0 &&
+                connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+            std::cout << "MARK connected " << connected << std::endl;
+            // The server's thread ends the process meanwhile
+            std::this_thread::sleep_for(std::chrono::seconds(10));
+            std::cout << "the process still runs" << std::endl;
+        });
+        NS_TEST_EXPECT_MSG_NE(result.output.find("MARK connected 1"),
+                              std::string::npos,
+                              "The client did not connect: " << result.output);
+        NS_TEST_EXPECT_MSG_EQ(result.aborted, true, "The process did not end: " << result.output);
+        NS_TEST_EXPECT_MSG_NE(result.output.find("failed: it stopped taking clients"),
+                              std::string::npos,
+                              "Unexpected message: " << result.output);
+    }
 };
 
 /**
@@ -1131,6 +1326,7 @@ class P4ControllerTestSuite : public TestSuite
                                                         "psa_switch",
                                                         "p4src/simple_psa/simple_psa.json"),
                     P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftServerFailureTestCase, P4SIM_TEST_QUICK);
     }
 };
 

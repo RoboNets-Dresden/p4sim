@@ -94,15 +94,16 @@ of 1 us stay in the system of their switch.
 
 Unison runs the systems in several threads of one process, the switches of
 different systems at the same time. A runtime call (Thrift: the runtime CLI, or
-a controller of your own) runs in a thread of BMv2's Thrift server, for which
+a controller of your own) runs in a thread of the switch's Thrift server, for which
 Unison has no clock and no events. With Unison's multithreaded or hybrid
 simulator (`P4SwitchCore::HasThreadClocks()`), `get_time_elapsed` and
 `get_time_since_epoch` there report the time at which the switch last read the
 clock: for the commands of `ExecuteCliCommands()`, and a flow table that the CLI
-loads, the time of the event that runs them. A learning table leaves the aging
-of the entries that a runtime call removes to the simulation. With any other
-simulator, runtime calls read the simulation clock and cancel the aging as
-before. A swap asked for in a runtime call takes place in the simulation, at the
+loads, the time of the event that runs them; with any other simulator, they
+read the simulation clock as before. With any simulator, a runtime call uses no
+simulator event: a learning table forgets the entries that it removes at once,
+and erases them and cancels their aging at its next event, in the simulation.
+A swap asked for in a runtime call takes place in the simulation, at the
 next packet event of the switch, as always; the switches start their Thrift
 servers one at a time.
 
@@ -234,8 +235,8 @@ the CLI does. To connect a runtime CLI of your own to a switch (`ThriftPort`),
 set `StartThriftServer` to true: the switch then starts its server after the
 flow table (`P4SwitchCore::StartThriftServer()`, `IsThriftServerStarted()`).
 A switch reserves its port at start-up, but its server binds the port only when
-it starts; if a program other than P4sim takes the port meanwhile, BMv2 cannot
-bind it and the simulation ends. `StartThriftServer` closes that gap.
+it starts; if a program other than P4sim takes the port meanwhile, the server cannot
+bind it and the simulation ends with a message. `StartThriftServer` closes that gap.
 
 ## Queue schedulers
 

@@ -1,6 +1,8 @@
 # Builds the Docker image of P4sim with the oldest and the newest ns-3 release
-# it supports, and runs all of its test suites and examples in each
-# (contrib/p4sim/test/run-tests.sh).
+# it supports, and with Unison for ns-3 and its multithreaded simulator, and
+# runs all of its test suites and examples in each
+# (contrib/p4sim/test/run-tests.sh). With Unison, every suite and example must
+# be built (--no-skip): P4MtpHelper's suite and p4-multithread run only there.
 #
 # The image builds only P4sim's tests and examples (NS3_FILTER=p4sim). Its layers
 # are kept in the GitHub Actions cache, one cache per ns-3 release: pushes to main
@@ -50,6 +52,10 @@ jobs:
       fail-fast: false
       matrix:
         ns3: [ns-3.39, ns-3.49]
+        include:
+          - ns3: unison-3.39
+            repo: https://github.com/NASA-NJU/UNISON-for-ns-3.git
+            mtp: 'yes'
     name: test (${{ matrix.ns3 }})
     steps:
       - uses: actions/checkout@v5
@@ -63,6 +69,8 @@ jobs:
           context: .
           build-args: |
             NS3_VERSION=${{ matrix.ns3 }}
+            NS3_REPO=${{ matrix.repo || 'https://github.com/nsnam/ns-3-dev-git.git' }}
+            NS3_MTP=${{ matrix.mtp || 'no' }}
             NS3_FILTER=p4sim
           tags: p4sim:ci
           load: true
@@ -70,4 +78,6 @@ jobs:
           cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope={0}', matrix.ns3) || '' }}
 
       - name: Run the tests
-        run: docker run --rm p4sim:ci contrib/p4sim/test/run-tests.sh
+        run: >-
+          docker run --rm p4sim:ci contrib/p4sim/test/run-tests.sh
+          ${{ matrix.mtp == 'yes' && '--no-skip' || '' }}

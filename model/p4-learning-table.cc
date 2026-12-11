@@ -24,6 +24,7 @@ P4LearningTable::P4LearningTable(P4SwitchCore& core, const Config& config)
 
 P4LearningTable::~P4LearningTable()
 {
+    // The switch stopped its Thrift services before: no runtime call runs now
     for (auto& [key, entry] : m_entries)
     {
         Simulator::Cancel(entry.expiry);
@@ -32,20 +33,13 @@ P4LearningTable::~P4LearningTable()
     {
         Simulator::Cancel(event);
     }
-    for (EventId& event : m_staleExpiries)
-    {
-        Simulator::Cancel(event);
-    }
 }
 
 void
 P4LearningTable::OnDigest(const P4Digest& digest)
 {
-    for (EventId& event : m_staleExpiries)
-    {
-        Simulator::Cancel(event);
-    }
-    m_staleExpiries.clear();
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    Sweep();
     if (digest.fields.size() < 2)
     {
         NS_LOG_WARN("Digest " << digest.listName << " has no field for the action; not learned");
@@ -67,6 +61,8 @@ P4LearningTable::OnDigest(const P4Digest& digest)
 void
 P4LearningTable::Apply(const P4Digest& digest)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    Sweep();
     const std::string& key = digest.fields.front().value;
     std::vector<std::string> params;
     for (size_t i = 1; i < digest.fields.size(); i++)
@@ -171,11 +167,12 @@ P4LearningTable::EvictOldest()
 void
 P4LearningTable::Forget()
 {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
     for (auto& [key, entry] : m_entries)
     {
-        CancelExpiry(entry.expiry);
+        MarkForgotten(entry);
     }
-    m_entries.clear();
+    Sweep();
 }
 
 void
@@ -185,12 +182,13 @@ P4LearningTable::OnEntryDeleted(const std::string& table, bm::entry_handle_t han
     {
         return;
     }
-    for (auto it = m_entries.begin(); it != m_entries.end(); ++it)
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    for (auto& [key, entry] : m_entries)
     {
-        if (it->second.handle == handle)
+        if (entry.handle == handle && !entry.forgotten)
         {
-            CancelExpiry(it->second.expiry);
-            m_entries.erase(it);
+            MarkForgotten(entry);
+            Sweep();
             return;
         }
     }
@@ -205,6 +203,44 @@ P4LearningTable::OnTableCleared(const std::string& table)
     }
 }
 
+std::unique_lock<std::recursive_mutex>
+P4LearningTable::LockControlPlane()
+{
+    return std::unique_lock<std::recursive_mutex>(m_mutex);
+}
+
+void
+P4LearningTable::MarkForgotten(Entry& entry)
+{
+    if (!entry.forgotten)
+    {
+        entry.forgotten = true;
+        m_nForgotten++;
+    }
+}
+
+void
+P4LearningTable::Sweep()
+{
+    if (m_nForgotten == 0 || P4SwitchCore::GetRuntimeCallSwitch() != nullptr)
+    {
+        return;
+    }
+    for (auto it = m_entries.begin(); it != m_entries.end();)
+    {
+        if (it->second.forgotten)
+        {
+            Simulator::Cancel(it->second.expiry);
+            it = m_entries.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    m_nForgotten = 0;
+}
+
 void
 P4LearningTable::StartAging(const std::string& key, Entry& entry)
 {
@@ -216,19 +252,10 @@ P4LearningTable::StartAging(const std::string& key, Entry& entry)
 }
 
 void
-P4LearningTable::CancelExpiry(const EventId& expiry)
-{
-    if (m_core.HasThreadClocks() && P4SwitchCore::GetRuntimeCallSwitch() != nullptr)
-    {
-        m_staleExpiries.push_back(expiry);
-        return;
-    }
-    Simulator::Cancel(expiry);
-}
-
-void
 P4LearningTable::Age(const std::string& key)
 {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    Sweep();
     auto it = m_entries.find(key);
     if (it != m_entries.end() && Simulator::Now() - it->second.lastSeen >= m_config.lifetime)
     {
@@ -239,6 +266,8 @@ P4LearningTable::Age(const std::string& key)
 void
 P4LearningTable::Remove(const std::string& key)
 {
+    // Apply() and Age() swept: no entry is marked, which m_nForgotten counts
+    NS_ASSERT(m_nForgotten == 0);
     auto it = m_entries.find(key);
     if (it == m_entries.end())
     {
@@ -257,14 +286,16 @@ P4LearningTable::Remove(const std::string& key)
 uint32_t
 P4LearningTable::GetNEntries() const
 {
-    return static_cast<uint32_t>(m_entries.size());
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    return static_cast<uint32_t>(m_entries.size()) - m_nForgotten;
 }
 
 bool
 P4LearningTable::Lookup(const std::string& key, std::vector<std::string>* params) const
 {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
     auto it = m_entries.find(key);
-    if (it == m_entries.end())
+    if (it == m_entries.end() || it->second.forgotten)
     {
         return false;
     }
@@ -275,12 +306,14 @@ P4LearningTable::Lookup(const std::string& key, std::vector<std::string>* params
 uint64_t
 P4LearningTable::GetNEvictions() const
 {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
     return m_evictions;
 }
 
 uint64_t
 P4LearningTable::GetNRejected() const
 {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
     return m_rejected;
 }
 

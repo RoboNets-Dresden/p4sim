@@ -197,13 +197,15 @@ class P4SwitchCore : public bm::Switch
      * @brief Stop the Thrift server of this switch; call it before the switch is
      *        destroyed (P4SwitchNetDevice::DoDispose() does), not in a runtime call
      *
-     * The server takes no client any more, a call that runs now finishes first,
-     * and a call that arrives meanwhile is answered with an error ("...
-     * destroyed"). Then the server closes its port and its connections, and its
-     * threads end: a runtime CLI that comes later cannot connect, and never
-     * reaches the freed switch. The switch does not serve again:
-     * StartThriftServer() does nothing afterwards, also if the server had not
-     * started.
+     * The server takes no client any more and interrupts the reads of its
+     * connections; a call that runs now finishes first, and a call that arrives
+     * meanwhile is answered with an error ("... destroyed"). Then the server
+     * closes its port and its connections, and its threads end: a runtime CLI
+     * that comes later cannot connect, and never reaches the freed switch. The
+     * switch does not serve again: StartThriftServer() does nothing afterwards,
+     * also if the server had not started. Each switch guards its services with
+     * a lock of its own: a client of another switch, also one that stops in the
+     * middle of a call, holds up neither the calls of this switch nor its stop.
      */
     void StopThriftServices();
 
@@ -1126,7 +1128,11 @@ class P4SwitchCore : public bm::Switch
      */
     void ServeThrift(int port);
 
-    uint64_t m_thriftId{0}; //!< ID of this switch's Thrift services; 0 = none
+    struct ThriftGuard;     //!< guards the Thrift services of a switch (see StopThriftServices())
+    class GuardedProcessor; //!< runs a call of a Thrift service while its switch is alive
+    /// Held while a call of a Thrift service of this switch runs; shared with
+    /// the processors of the services (GuardThriftServices()). Null before.
+    std::shared_ptr<ThriftGuard> m_thriftGuard;
     /// The services of the Thrift server, by name (AddThriftService())
     std::shared_ptr<apache::thrift::TMultiplexedProcessor> m_thriftProcessor;
     std::shared_ptr<apache::thrift::server::TServer> m_thriftServer; //!< see ServeThrift()

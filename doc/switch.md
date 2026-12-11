@@ -310,6 +310,9 @@ flow table (`P4SwitchCore::StartThriftServer()`, `IsThriftServerStarted()`).
 A switch reserves its port at start-up, but its server binds the port only when
 it starts; if a program other than P4sim takes the port meanwhile, the server cannot
 bind it and the simulation ends with a message. `StartThriftServer` closes that gap.
+Each switch guards its Thrift services with a lock of its own, so a client
+that stops in the middle of a call holds up only its own switch, until the
+switch stops its server.
 
 ## Queue schedulers
 

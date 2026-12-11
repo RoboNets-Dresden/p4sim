@@ -10,9 +10,13 @@
  * \file
  * Tests of P4sim with ns-3's distributed simulators (MPI); built only with
  * --enable-mpi.
- * - The example p4-mpi, run by mpiexec with 1, 2 and 3 processes (ranks), and
- *   with the null message simulator, receives every packet, and each run the
- *   same packets at the same times (built with --enable-examples).
+ * - The example p4-mpi, run by mpiexec with 1, 2 and 3 processes (ranks), with
+ *   the null message simulator and with the ranks of P4MpiHelper::Partition(),
+ *   receives every packet, and each run the same packets at the same times
+ *   (built with --enable-examples).
+ * - P4MpiHelper::GetRanks() gives the ranks blocks of neighboring switches, each
+ *   with its hosts; a P4 point-to-point link shorter than the minimum lookahead
+ *   and a CSMA link keep their nodes in one rank.
  * In a child process, with MPI in one process (a singleton of MPI) and nodes of
  * rank 1 that it does not simulate:
  * - P4PointToPointHelper::Install() gives the devices of a link between two
@@ -23,6 +27,9 @@
  *   a node of another rank each end the simulation with its message.
  * - A switch of another rank gets no P4 core: no BMv2 and no Thrift port, so
  *   that it can have the explicit ThriftPort of a switch of this rank.
+ * - P4MpiHelper::Partition() replaces the ranks of the nodes (all 0 in one
+ *   process); without MPI, or once the simulation has started, it ends the
+ *   simulation with its message.
  */
 
 #include "run-in-child.h"
@@ -32,10 +39,12 @@
 #include "ns3/mpi-interface.h"
 #include "ns3/mpi-receiver.h"
 #include "ns3/network-module.h"
+#include "ns3/p4-mpi-helper.h"
 #include "ns3/p4-p2p-channel.h"
 #include "ns3/p4-p2p-helper.h"
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/p4sim-ns3-compat.h"
+#include "ns3/switched-ethernet-helper.h"
 #include "ns3/test.h"
 
 #include <array>
@@ -102,6 +111,52 @@ P4Link(Ptr<Node> a, Ptr<Node> b)
     p2p.SetDeviceAttribute("DataRate", StringValue("10Gbps"));
     p2p.SetChannelAttribute("Delay", StringValue("10us"));
     return p2p.Install(a, b);
+}
+
+/**
+ * A line of P4 switches, each with a host on a switched-Ethernet port, and P4
+ * point-to-point links of 10 us between neighbors; as the first nodes, node 2s
+ * is switch s and node 2s + 1 its host. The switches have no P4 program: do not
+ * start them.
+ * \param n the number of switches
+ * \param rank the rank of the nodes
+ * \return the switches
+ */
+std::vector<Ptr<P4SwitchNetDevice>>
+SwitchLine(uint32_t n, uint32_t rank)
+{
+    SwitchedEthernetHelper eth;
+    std::vector<Ptr<P4SwitchNetDevice>> switches;
+    for (uint32_t s = 0; s < n; s++)
+    {
+        Ptr<Node> node = CreateObject<Node>(rank);
+        Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+        node->AddDevice(sw);
+        eth.ConnectHost(sw, CreateObject<Node>(rank));
+        switches.push_back(sw);
+    }
+    for (uint32_t s = 0; s + 1 < n; s++)
+    {
+        NetDeviceContainer link = P4Link(switches[s]->GetNode(), switches[s + 1]->GetNode());
+        switches[s]->AddBridgePort(link.Get(0));
+        switches[s + 1]->AddBridgePort(link.Get(1));
+    }
+    return switches;
+}
+
+/**
+ * \param ranks the rank of each node
+ * \return a digit for each one
+ */
+std::string
+Digits(const std::vector<uint32_t>& ranks)
+{
+    std::string digits;
+    for (uint32_t rank : ranks)
+    {
+        digits += std::to_string(rank);
+    }
+    return digits;
 }
 
 /**
@@ -214,6 +269,8 @@ enum class Misuse
     NO_RECEIVER, ///< a packet over a link between ranks that has no MpiReceiver
     TOO_BIG,     ///< a packet bigger than an MPI message of ns-3
     CSMA_PORT,   ///< a switch port on a CSMA channel with a node of another rank
+    PARTITION_NO_MPI,  ///< P4MpiHelper::Partition() without MPI
+    PARTITION_STARTED, ///< P4MpiHelper::Partition() once the simulation has started
 };
 
 /**
@@ -258,6 +315,12 @@ class P4MpiMisuseTestCase : public TestCase
         case Misuse::CSMA_PORT:
             return {"A switch port on a CSMA channel with a node of another rank",
                     "but only point-to-point links connect MPI processes"};
+        case Misuse::PARTITION_NO_MPI:
+            return {"P4MpiHelper::Partition() without MPI",
+                    "P4MpiHelper::Partition(): MPI is not enabled"};
+        case Misuse::PARTITION_STARTED:
+            return {"P4MpiHelper::Partition() once the simulation has started",
+                    "P4MpiHelper::Partition(): the simulation has started"};
         }
         NS_ABORT_MSG("Unknown Misuse " << static_cast<int>(misuse));
         return {};
@@ -268,7 +331,15 @@ class P4MpiMisuseTestCase : public TestCase
         const Misuse misuse = m_misuse;
         // The mark comes before the call that ends the simulation
         p4sim_test::ChildResult child = p4sim_test::RunInChild([misuse]() {
-            UseDistributedSimulator();
+            if (misuse == Misuse::PARTITION_NO_MPI)
+            {
+                // ns-3's default simulator, as in a program without MPI
+                Simulator::Destroy();
+            }
+            else
+            {
+                UseDistributedSimulator();
+            }
             switch (misuse)
             {
             case Misuse::NO_RECEIVER: {
@@ -292,6 +363,21 @@ class P4MpiMisuseTestCase : public TestCase
                 NetDeviceContainer link = csma.Install(NodeContainer(node, CreateObject<Node>(1)));
                 sw->AddBridgePort(link.Get(0));
                 std::cout << "MARK" << std::endl;
+                break;
+            }
+            case Misuse::PARTITION_NO_MPI: {
+                P4Link(CreateObject<Node>(), CreateObject<Node>());
+                std::cout << "MARK" << std::endl;
+                P4MpiHelper::Partition();
+                break;
+            }
+            case Misuse::PARTITION_STARTED: {
+                EnableMpi();
+                P4Link(CreateObject<Node>(), CreateObject<Node>());
+                Simulator::Schedule(MicroSeconds(1), []() {
+                    std::cout << "MARK" << std::endl;
+                    P4MpiHelper::Partition();
+                });
                 break;
             }
             }
@@ -364,13 +450,103 @@ class P4MpiRemoteSwitchTestCase : public TestCase
     }
 };
 
+/**
+ * \ingroup p4sim-tests
+ * P4MpiHelper::GetRanks() on a line of 4 switches, each with a host: blocks of
+ * neighboring switches with their hosts, the highest ranks empty with more ranks
+ * than switches; a minimum lookahead above the delay of the links, or a CSMA
+ * link between two switches, keeps their nodes in one rank.
+ */
+class P4MpiGetRanksTestCase : public TestCase
+{
+  public:
+    P4MpiGetRanksTestCase()
+        : TestCase("P4MpiHelper::GetRanks() gives each rank neighboring switches with their hosts")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        // In a child process, as the other tests, for a list of nodes of its own
+        p4sim_test::ChildResult child = p4sim_test::RunInChild([]() {
+            Simulator::Destroy();
+            std::vector<Ptr<P4SwitchNetDevice>> switches = SwitchLine(4, 0);
+            std::cout << "RANKS";
+            for (uint32_t ranks = 1; ranks <= 5; ranks++)
+            {
+                std::cout << " " << ranks << ":" << Digits(P4MpiHelper::GetRanks(ranks));
+            }
+            std::cout << " 10us:" << Digits(P4MpiHelper::GetRanks(4, MicroSeconds(10)))
+                      << " 20us:" << Digits(P4MpiHelper::GetRanks(4, MicroSeconds(20)));
+            CsmaHelper csma;
+            csma.Install(NodeContainer(switches[1]->GetNode(), switches[2]->GetNode()));
+            std::cout << " csma:" << Digits(P4MpiHelper::GetRanks(2)) << std::endl;
+            Simulator::Destroy();
+        });
+        NS_TEST_EXPECT_MSG_EQ(child.aborted, false, "The child ended: " << child.output);
+        NS_TEST_EXPECT_MSG_NE(child.output.find("RANKS 1:00000000 2:00001111 3:00111122 "
+                                                "4:00112233 5:00112233 10us:00112233 "
+                                                "20us:00000000 csma:00111111"),
+                              std::string::npos,
+                              "Unexpected ranks: " << child.output);
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * P4MpiHelper::Partition() in one process (a singleton of MPI): the nodes of a
+ * line of two switches, created in rank 1, are of rank 0 then, and the links
+ * get no MpiReceiver.
+ */
+class P4MpiPartitionTestCase : public TestCase
+{
+  public:
+    P4MpiPartitionTestCase()
+        : TestCase("P4MpiHelper::Partition() replaces the ranks of the nodes")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        p4sim_test::ChildResult child = p4sim_test::RunInChild([]() {
+            UseDistributedSimulator();
+            EnableMpi();
+            std::vector<Ptr<P4SwitchNetDevice>> switches = SwitchLine(2, 1);
+            const bool localBefore = P4MpiHelper::IsLocal(switches[0]->GetNode());
+            const uint32_t groups = P4MpiHelper::Partition();
+            std::vector<uint32_t> ranks;
+            for (uint32_t id = 0; id < NodeList::GetNNodes(); id++)
+            {
+                ranks.push_back(NodeList::GetNode(id)->GetSystemId());
+            }
+            NetDeviceContainer link; // port 1 of both: the P4 point-to-point link
+            link.Add(switches[0]->GetBridgePort(1));
+            link.Add(switches[1]->GetBridgePort(1));
+            std::cout << "PARTITION groups=" << groups << " ranks=" << Digits(ranks)
+                      << " local=" << localBefore << P4MpiHelper::IsLocal(switches[0]->GetNode())
+                      << " receivers=" << Receivers(link) << std::endl;
+            // The switches have no P4 program: they do not start
+            Simulator::Destroy();
+            MpiInterface::Disable();
+        });
+        NS_TEST_EXPECT_MSG_EQ(child.aborted, false, "The child ended: " << child.output);
+        NS_TEST_EXPECT_MSG_NE(child.output.find("PARTITION groups=2 ranks=0000 local=01 "
+                                                "receivers=00"),
+                              std::string::npos,
+                              "Unexpected partition: " << child.output);
+    }
+};
+
 #ifdef P4SIM_MPI_EXAMPLE
 /**
  * \ingroup p4sim-tests
  * The example p4-mpi, run by mpiexec through ./ns3 run (as ns-3's tests of its
  * MPI examples do; from the top folder of ns-3, as test.py runs the tests) with
- * 1, 2 and 3 ranks, and with 3 ranks of the null message simulator: every run
- * receives every packet, and the same packets at the same times.
+ * 1, 2 and 3 ranks, with 3 ranks of the null message simulator, and with the
+ * ranks of P4MpiHelper::Partition() (--partition): every run receives every
+ * packet, and the same packets at the same times.
  */
 class P4MpiRanksTestCase : public TestCase
 {
@@ -432,14 +608,32 @@ class P4MpiRanksTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(expected.rfind("received 1600 of 1600 packets, ", 0),
                               0,
                               "One rank: " << output);
-        const std::vector<std::pair<uint32_t, std::string>> runs = {{2, ""},
-                                                                    {3, ""},
-                                                                    {3, "--nullmsg"}};
-        for (const auto& [ranks, args] : runs)
+        NS_TEST_EXPECT_MSG_NE(output.find("switches per rank: 4\n"),
+                              std::string::npos,
+                              "One rank: " << output);
+
+        /// A run in several ranks
+        struct Ranks
         {
-            NS_TEST_EXPECT_MSG_EQ(Run(ranks, args, output),
+            uint32_t ranks;       ///< the number of ranks
+            std::string args;     ///< more arguments
+            std::string switches; ///< the switches of each rank
+        };
+
+        // Switch s in rank s % ranks, or blocks of neighbors with --partition
+        const std::vector<Ranks> runs = {{2, "", "2 2"},
+                                         {3, "", "2 1 1"},
+                                         {3, "--nullmsg", "2 1 1"},
+                                         {2, "--partition", "2 2"},
+                                         {3, "--partition --nullmsg", "1 2 1"}};
+        for (const auto& run : runs)
+        {
+            NS_TEST_EXPECT_MSG_EQ(Run(run.ranks, run.args, output),
                                   expected,
-                                  ranks << " ranks " << args << ": " << output);
+                                  run.ranks << " ranks " << run.args << ": " << output);
+            NS_TEST_EXPECT_MSG_NE(output.find("switches per rank: " + run.switches + "\n"),
+                                  std::string::npos,
+                                  run.ranks << " ranks " << run.args << ": " << output);
         }
     }
 };
@@ -460,6 +654,10 @@ class P4MpiTestSuite : public TestSuite
         AddTestCase(new P4MpiMisuseTestCase(Misuse::TOO_BIG), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiMisuseTestCase(Misuse::CSMA_PORT), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiRemoteSwitchTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new P4MpiGetRanksTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new P4MpiPartitionTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new P4MpiMisuseTestCase(Misuse::PARTITION_NO_MPI), P4SIM_TEST_QUICK);
+        AddTestCase(new P4MpiMisuseTestCase(Misuse::PARTITION_STARTED), P4SIM_TEST_QUICK);
 #ifdef P4SIM_MPI_EXAMPLE
         AddTestCase(new P4MpiRanksTestCase(), P4SIM_TEST_QUICK);
 #endif

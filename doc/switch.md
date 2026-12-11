@@ -132,9 +132,36 @@ Simulator::Destroy();
 MpiInterface::Disable();
 ```
 
+Instead, a program can build its network as for one process and let
+`P4MpiHelper::Partition()` choose the ranks once the links are installed, before
+the applications. It partitions the network by the ports of the switches, as
+`P4MtpHelper` does for Unison: the nodes at the ends of a switched-Ethernet
+link, a CSMA link or any other link but a P4 point-to-point link stay in one
+rank, and so do those of a P4 point-to-point link shorter than the minimum
+lookahead (its argument; ns-3's own point-to-point links stay inside a rank too,
+as they choose a channel between ranks when they are installed). The groups go to the ranks in
+blocks of about the same number of switches, in the order of the nodes, so a
+network built along its topology has few links between ranks; with more ranks
+than groups, the highest ranks get no node. It weighs switches, not traffic:
+when a few switches carry most of the packets, ranks chosen by hand can be
+faster (in `p4-mpi` with 3 ranks, where every packet crosses the two middle
+switches, `--partition` puts both in one rank and takes 3.0 s against 2.3 s
+with switch % ranks). `P4MpiHelper::GetRanks()` shows the ranks without MPI. A node that goes to another rank must not have applications
+yet: they would run in this rank too.
+
+```cpp
+#include "ns3/p4-mpi-helper.h"
+
+// ... MPI enabled; the whole network, with CreateObject<Node>() ...
+P4MpiHelper::Partition();
+// ... the flow tables, applications and traces of the nodes for which
+//     P4MpiHelper::IsLocal(node) is true ...
+```
+
 `examples/p4-mpi.cc` runs a line of switches in any number of ranks, for example
-`./ns3 run p4-mpi --command-template="mpiexec -n 4 %s"`, and receives the same
-packets at the same times with each. A switch of another rank gets no P4 core in
+`./ns3 run p4-mpi --command-template="mpiexec -n 4 %s"`, with the ranks of
+`P4MpiHelper::Partition()` with `--partition`, and receives the same packets at
+the same times with each. A switch of another rank gets no P4 core in
 this process: no BMv2, no Thrift port (so that an explicit `ThriftPort` does not
 clash between the ranks of one machine) and no flow table; its `GetCore()`
 returns null, and a `P4Controller` reaches only the switches of its rank. The
@@ -148,7 +175,8 @@ takes a few bytes only) does not fit beside the 16 bytes of its header (24 with
 the null message simulator) stops the simulation on the sending rank with a
 message, rather than with a truncation error of MPI on the receiving one.
 Unison's hybrid simulator (`--enable-mtp` with `--enable-mpi`) is not supported
-yet: a P4 point-to-point link between two ranks stops the simulation there.
+yet: a P4 point-to-point link between two ranks stops the simulation there, and
+so does `P4MpiHelper::Partition()`.
 
 ## Pipeline and queues of the switch
 

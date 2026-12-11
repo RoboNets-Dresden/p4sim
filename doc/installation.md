@@ -270,10 +270,10 @@ cd ~/workdir/ns3.39
 ./ns3 run p4-mpi --command-template="mpiexec -n 4 %s"
 ```
 
-`--enable-mpi` builds P4sim's P4 point-to-point links between ranks, its test
-suite `p4-mpi` and the example `p4-mpi`; [switch.md](switch.md#parallel-simulators)
-shows how a program uses them. Without `--enable-mpi`, P4sim builds and runs as
-before. OpenMPI's `mpiexec` starts no more ranks than the machine has cores
+`--enable-mpi` builds P4sim's P4 point-to-point links between ranks,
+`P4MpiHelper`, its test suite `p4-mpi` and the example `p4-mpi`;
+[switch.md](switch.md#parallel-simulators) shows how a program uses them.
+Without `--enable-mpi`, P4sim builds and runs as before. OpenMPI's `mpiexec` starts no more ranks than the machine has cores
 unless it gets `--oversubscribe` (or `OMPI_MCA_rmaps_base_oversubscribe=1` is
 set, which the test suite needs on a machine with fewer than 3 cores), and runs
 as root, as in a Docker container, only with

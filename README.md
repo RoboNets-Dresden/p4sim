@@ -1,11 +1,15 @@
 # P4sim in ns-3
 
 <p align="center">
+  <a href="https://github.com/RoboNets-Dresden/p4sim/actions/workflows/docker.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/RoboNets-Dresden/p4sim/docker.yml?branch=main&label=CI&logo=github" alt="CI: Docker build and tests on main"></a>
+  <a href="https://github.com/RoboNets-Dresden/p4sim/releases/latest"><img src="https://img.shields.io/github/v/release/RoboNets-Dresden/p4sim?label=release&color=blue" alt="Latest release"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20GPL--2.0--only%20(some%20files)-green" alt="License: Apache-2.0, some files GPL-2.0-only"></a>
+  <a href="https://doi.org/10.1145/3747204.3747210"><img src="https://img.shields.io/badge/DOI-10.1145%2F3747204.3747210-blue" alt="DOI 10.1145/3747204.3747210"></a>
+  <br>
   <a href="https://mingyumaz.github.io/p4sim/"><img src="https://img.shields.io/badge/Website-P4sim%20overview-0969da?logo=githubpages&logoColor=white" alt="P4sim website"></a>
   <a href="https://arxiv.org/abs/2503.17554"><img src="https://img.shields.io/badge/arXiv-2503.17554-red" alt="arXiv 2503.17554"></a>
   <a href="https://github.com/HapCommSys/p4sim-artifact-icns3"><img src="https://img.shields.io/badge/GitHub-HapCommSys%2Fp4sim--artifact--icns3-blue?logo=github" alt="GitHub HapCommSys/p4sim-artifact-icns3"></a>
-  <a href="https://github.com/p4lang/gsoc/blob/main/program/2025/README.md"><img src="https://img.shields.io/badge/P4%20GSoC-2025-fbbc05?style=flat&logo=google-summer-of-code" alt="P4 GSoC 2025"></a>
-  <a href="https://github.com/p4lang/gsoc/blob/main/program/2026/README.md"><img src="https://img.shields.io/badge/P4%20GSoC-2026-fbbc05?style=flat&logo=google-summer-of-code" alt="P4 GSoC 2026"></a>
+  <a href="https://github.com/p4lang/gsoc/blob/main/program/2026/README.md"><img src="https://img.shields.io/badge/P4%20GSoC-2025%20%C2%B7%202026-fbbc05?style=flat&logo=google-summer-of-code" alt="P4 GSoC 2025 and 2026"></a>
 </p>
 
 P4sim runs P4 programs in the [ns-3 network simulator](https://www.nsnam.org/): switches execute their P4 program on the BMv2 behavioral model, while ns-3 provides the topology, the traffic and the time. This lets you evaluate programmable networks in end-to-end simulations.

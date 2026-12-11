@@ -1,0 +1,56 @@
+# How to cite P4sim. GitHub shows this file as "Cite this repository" on the
+# repository page, with the preferred citation below (the ICNS3 2025 paper).
+cff-version: 1.2.0
+message: "If you use P4sim, please cite the paper below."
+type: software
+title: P4sim
+abstract: >-
+  P4sim runs P4 programs in the ns-3 network simulator: switches execute their
+  P4 program on the BMv2 behavioral model, while ns-3 provides the topology,
+  the traffic and the time.
+authors:
+  - family-names: Ma
+    given-names: Mingyu
+    affiliation: Dresden University of Technology
+    orcid: "https://orcid.org/0009-0005-7045-4096"
+  - family-names: Nguyen
+    given-names: Giang T.
+    affiliation: Dresden University of Technology
+    orcid: "https://orcid.org/0000-0001-7008-1537"
+repository-code: "https://github.com/RoboNets-Dresden/p4sim"
+url: "https://mingyumaz.github.io/p4sim/"
+license:
+  - Apache-2.0
+  - GPL-2.0-only
+keywords:
+  - ns-3
+  - P4
+  - BMv2
+  - network simulator
+  - programmable data plane
+  - SDN
+preferred-citation:
+  type: conference-paper
+  title: "P4sim: Simulating Programmable Switches in ns-3"
+  authors:
+    - family-names: Ma
+      given-names: Mingyu
+      affiliation: Dresden University of Technology
+      orcid: "https://orcid.org/0009-0005-7045-4096"
+    - family-names: Nguyen
+      given-names: Giang T.
+      affiliation: Dresden University of Technology
+      orcid: "https://orcid.org/0000-0001-7008-1537"
+  collection-title: Proceedings of the 2025 International Conference on ns-3
+  conference:
+    name: "ICNS3 2025: 2025 International Conference on ns-3"
+    city: Osaka
+    country: JP
+  publisher:
+    name: ACM
+  year: 2025
+  month: 8
+  start: 107
+  end: 115
+  doi: 10.1145/3747204.3747210
+  url: "https://dl.acm.org/doi/10.1145/3747204.3747210"

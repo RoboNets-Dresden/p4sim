@@ -152,7 +152,7 @@ P4SwitchNetDevice::GetTypeId()
                           "flow table with FlowTableLoader Cli, a file that only the CLI can "
                           "run, P4SwitchCore::ExecuteCliCommands()) starts it anyway. A "
                           "running server holds 5 more file descriptors and a thread until "
-                          "the process ends.",
+                          "the switch is destroyed (Dispose()).",
                           BooleanValue(false),
                           MakeBooleanAccessor(&P4SwitchNetDevice::m_startThriftServer),
                           MakeBooleanChecker())
@@ -607,8 +607,8 @@ P4SwitchNetDevice::DoDispose()
 
     // The callback points into the core deleted below.
     m_portTxDone = MakeNullCallback<void, uint32_t>();
-    // The Thrift server keeps running: stop the services before any part of the
-    // core is destroyed (a call that runs now finishes first)
+    // Stop the Thrift server before any part of the core is destroyed (a call
+    // that runs now finishes first)
     if (P4SwitchCore* core = GetCore())
     {
         core->StopThriftServices();

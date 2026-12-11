@@ -80,7 +80,7 @@ switches of different systems run in different threads at once.
 
 Unison runs the systems in several threads of one process, the switches of
 different systems at the same time. A runtime call (Thrift: the runtime CLI, or
-a controller of your own) runs in a thread of BMv2's Thrift server, for which
+a controller of your own) runs in a thread of the switch's Thrift server, for which
 Unison has no clock and no events. With Unison's multithreaded or hybrid
 simulator (`P4SwitchCore::HasThreadClocks()`), `get_time_elapsed` and
 `get_time_since_epoch` there report the time at which the switch last read the
@@ -221,8 +221,8 @@ the CLI does. To connect a runtime CLI of your own to a switch (`ThriftPort`),
 set `StartThriftServer` to true: the switch then starts its server after the
 flow table (`P4SwitchCore::StartThriftServer()`, `IsThriftServerStarted()`).
 A switch reserves its port at start-up, but its server binds the port only when
-it starts; if a program other than P4sim takes the port meanwhile, BMv2 cannot
-bind it and the simulation ends. `StartThriftServer` closes that gap.
+it starts; if a program other than P4sim takes the port meanwhile, the server cannot
+bind it and the simulation ends with a message. `StartThriftServer` closes that gap.
 
 ## Queue schedulers
 

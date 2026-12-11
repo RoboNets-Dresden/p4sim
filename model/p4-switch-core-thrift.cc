@@ -274,9 +274,13 @@ P4SwitchCore::ServeThrift(int port)
     // thread starts: no call can come before them
     m_thriftProcessor = std::make_shared<TMultiplexedProcessor>();
     GuardThriftServices();
+    // On all addresses, as BMv2's server, unless the switch has one
+    auto socket = m_thriftAddress.empty()
+                      ? std::make_shared<transport::TServerSocket>(port)
+                      : std::make_shared<transport::TServerSocket>(m_thriftAddress, port);
     m_thriftServer = std::make_shared<server::TThreadedServer>(
         m_thriftProcessor,
-        std::make_shared<transport::TServerSocket>(port),
+        socket,
         std::make_shared<transport::TBufferedTransportFactory>(),
         std::make_shared<protocol::TBinaryProtocolFactory>());
     std::ostringstream where;
@@ -303,8 +307,10 @@ P4SwitchCore::ServeThrift(int port)
     if (!error.empty())
     {
         m_thriftThread.join();
-        NS_FATAL_ERROR("Switch ID " << m_p4SwitchId << ": the Thrift server cannot listen on port "
-                                    << port << ": " << error);
+        NS_FATAL_ERROR("Switch ID "
+                       << m_p4SwitchId << ": the Thrift server cannot listen on port " << port
+                       << (m_thriftAddress.empty() ? "" : " of " + m_thriftAddress) << ": "
+                       << error);
     }
 }
 

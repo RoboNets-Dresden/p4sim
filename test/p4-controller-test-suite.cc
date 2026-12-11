@@ -12,7 +12,8 @@
  * several threads at once each serve their own services. The server of a
  * destroyed switch closes its connections and its port, and one that cannot
  * take a client ends the process with a message. A client that stops in the
- * middle of a call holds up no other switch.
+ * middle of a call holds up no other switch. ThriftAddress chooses the address
+ * that the server listens on.
  */
 
 #include "run-in-child.h"
@@ -35,6 +36,7 @@
 #include <memory>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sstream>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <thread>
@@ -331,6 +333,39 @@ ReadsReply(int fd, std::chrono::milliseconds timeout)
     return poll(&readable, 1, static_cast<int>(timeout.count())) == 1 &&
            recv(fd, &head, sizeof(head), MSG_WAITALL) == sizeof(head) &&
            ntohl(head) == 0x80010002; // version 1, T_REPLY
+}
+
+/**
+ * The local addresses that listen on TCP port \p port, in hexadecimal as
+ * /proc/net/tcp and /proc/net/tcp6 write them: 0100007F is 127.0.0.1, eight
+ * or 32 zeros the address of all interfaces
+ */
+std::vector<std::string>
+ListeningAddresses(int port)
+{
+    char suffix[8];
+    std::snprintf(suffix, sizeof(suffix), ":%04X", port);
+    std::vector<std::string> addresses;
+    for (const char* table : {"/proc/net/tcp", "/proc/net/tcp6"})
+    {
+        std::ifstream in(table);
+        std::string line;
+        std::getline(in, line); // the header
+        while (std::getline(in, line))
+        {
+            std::istringstream fields(line);
+            std::string slot;
+            std::string local;
+            std::string remote;
+            std::string state;
+            fields >> slot >> local >> remote >> state;
+            if (state == "0A" && local.size() > 5 && local.substr(local.size() - 5) == suffix)
+            {
+                addresses.push_back(local.substr(0, local.size() - 5)); // LISTEN
+            }
+        }
+    }
+    return addresses;
 }
 
 /// Action data with a single value
@@ -1394,6 +1429,72 @@ class P4ThriftStuckClientTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
+ * ThriftAddress: by default the Thrift server listens on all addresses, as
+ * BMv2's does; with 127.0.0.2 (which the loopback interface has on Linux), on
+ * that address alone. The runtime CLI that loads the flow table (FlowTableLoader
+ * Cli) connects to the address of its switch: both switches hold the two
+ * entries. A client of localhost reaches the first switch, not the second.
+ */
+class P4ThriftAddressTestCase : public P4TestCase
+{
+  public:
+    P4ThriftAddressTestCase()
+        : P4TestCase("ThriftAddress: the Thrift server listens on all addresses or on the given "
+                     "one, where the runtime CLI of the switch connects")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
+        const std::string flowTable = CreateTempDirFilename("flowtable_address.txt");
+        std::ofstream(flowTable) << "table_add t_lpm forward 10.0.0.0/8 => 1\n"
+                                    "table_add t_lpm forward 10.1.0.0/16 => 2\n";
+        auto create = [&](const std::string& address) {
+            Ptr<Node> node = CreateObject<Node>();
+            Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+            sw->SetAttribute("JsonPath", StringValue(json));
+            sw->SetAttribute("FlowTablePath", StringValue(flowTable));
+            sw->SetAttribute("FlowTableLoader", StringValue("Cli"));
+            sw->SetAttribute("ThriftAddress", StringValue(address));
+            sw->SetAttribute("BmLogLevel", StringValue("off"));
+            node->AddDevice(sw);
+            sw->Initialize();
+            return sw;
+        };
+        Ptr<P4SwitchNetDevice> all = create("");
+        Ptr<P4SwitchNetDevice> given = create("127.0.0.2");
+
+        std::vector<std::string> addresses = ListeningAddresses(all->GetThriftPort());
+        NS_TEST_EXPECT_MSG_EQ(addresses.size(), 1, "The default server listens on one socket");
+        NS_TEST_EXPECT_MSG_EQ(
+            (!addresses.empty() && addresses[0].find_first_not_of('0') == std::string::npos),
+            true,
+            "The default server does not listen on all addresses");
+        addresses = ListeningAddresses(given->GetThriftPort());
+        NS_TEST_EXPECT_MSG_EQ(addresses.size(), 1, "The server listens on one socket");
+        NS_TEST_EXPECT_MSG_EQ((addresses.empty() ? std::string() : addresses[0]),
+                              "0200007F",
+                              "The server does not listen on 127.0.0.2 alone");
+        for (const auto& sw : {all, given})
+        {
+            size_t entries = 0;
+            sw->GetCore()->mt_get_num_entries(0, "MyIngress.t_lpm", &entries);
+            NS_TEST_EXPECT_MSG_EQ(entries, 2, "The CLI did not load the flow table");
+        }
+        NS_TEST_EXPECT_MSG_EQ(CallThrift("simple_switch_CLI", all->GetThriftPort(), "standard"),
+                              "ok\n",
+                              "A client of localhost should reach the default server");
+        NS_TEST_EXPECT_MSG_EQ(CallThrift("simple_switch_CLI", given->GetThriftPort(), "standard"),
+                              "cannot connect\n",
+                              "A client of localhost reached the server on 127.0.0.2");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * P4Controller tests.
  */
 class P4ControllerTestSuite : public TestSuite
@@ -1445,6 +1546,7 @@ class P4ControllerTestSuite : public TestSuite
                     P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftServerFailureTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftStuckClientTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftAddressTestCase, P4SIM_TEST_QUICK);
     }
 };
 

@@ -587,6 +587,7 @@ class P4SwitchNetDevice : public NetDevice
     bool m_startThriftServer{false};                    //!< "StartThriftServer" attribute
     std::string m_bmLogLevel; //!< BMv2 log level ("trace" ... "off")
     uint16_t m_thriftPort;    //!< Requested Thrift port, 0 = automatic
+    std::string m_thriftAddress; //!< "ThriftAddress" attribute; empty = all addresses
 
     // The device owns its P4 core: DoInitialize() creates the one selected by
     // m_switchArch (the others stay null) and DoDispose() releases it.

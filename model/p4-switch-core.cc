@@ -1810,6 +1810,20 @@ P4SwitchCore::GetThriftPort() const
     return m_thriftPort;
 }
 
+void
+P4SwitchCore::SetThriftAddress(const std::string& address)
+{
+    // The runtime CLI gets it on its command line (ExecuteCliCommands())
+    NS_ABORT_MSG_IF(std::any_of(address.begin(),
+                                address.end(),
+                                [](unsigned char c) {
+                                    return !std::isalnum(c) && c != '.' && c != ':' && c != '-';
+                                }),
+                    "Switch ID " << m_p4SwitchId << ": invalid ThriftAddress '" << address
+                                 << "' (expected an IP address or a host name)");
+    m_thriftAddress = address;
+}
+
 int
 P4SwitchCore::InitFromCommandLineOptions(int argc, char* argv[])
 {
@@ -2056,6 +2070,10 @@ P4SwitchCore::RunCli(const std::string& commandsFile,
     // in blocks, so such a byte would end it before the commands above run
     std::string cmd = "PYTHONIOENCODING=utf-8:surrogateescape " + m_thriftCommand +
                       " --thrift-port " + std::to_string(port);
+    if (!m_thriftAddress.empty())
+    {
+        cmd += " --thrift-ip " + m_thriftAddress; // otherwise the CLI connects to localhost
+    }
     NS_LOG_DEBUG("Executing CLI command: " << cmd);
     // The commands run in runtime calls, which with a clock per thread read the
     // time of this event

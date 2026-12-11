@@ -194,6 +194,18 @@ class P4SwitchCore : public bm::Switch
     int GetThriftPort() const;
 
     /**
+     * @brief Choose the address that the Thrift server listens on, before it starts
+     * @param address an IPv4 or IPv6 address or a host name, such as 127.0.0.1
+     *        for this machine alone; empty (the default) for all addresses, as
+     *        BMv2's simple_switch does
+     *
+     * The runtime CLI that the switch runs (ExecuteCliCommands()) connects to
+     * this address. An address with other characters than letters, digits, '.',
+     * ':' and '-' ends the simulation.
+     */
+    void SetThriftAddress(const std::string& address);
+
+    /**
      * @brief Stop the Thrift server of this switch; call it before the switch is
      *        destroyed (P4SwitchNetDevice::DoDispose() does), not in a runtime call
      *
@@ -1102,6 +1114,7 @@ class P4SwitchCore : public bm::Switch
     int m_thriftPort{0};                //!< Thrift port of the switch (allocated at init)
     bool m_thriftServerStarted{false};  //!< StartThriftServer() started the Thrift server
     uint16_t m_requestedThriftPort{0};  //!< Requested Thrift port, 0 = automatic
+    std::string m_thriftAddress;        //!< see SetThriftAddress(); empty = all addresses
     std::string m_bmLogLevel{"off"};    //!< BMv2 log level
     size_t m_nbQueuesPerPort{0};        //!< Priorities per port (InitQueueScheduler())
     size_t m_queueBufferSize{0};        //!< QueueBufferSize: capacity of an output queue

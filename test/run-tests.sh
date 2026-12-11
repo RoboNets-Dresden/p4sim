@@ -3,12 +3,21 @@
 # arguments, and prints a summary. Run it from anywhere after ./ns3 build; it
 # exits with 1 if anything fails. A suite or an example that is not built (such
 # as p4-mtp-helper without Unison's --enable-mtp, or p4-ipv4-animation without
-# netanim) is skipped.
+# netanim) is skipped; with --no-skip it fails, as in the CI's job with Unison,
+# which builds them all.
 #
 # The suites and the entries without arguments run with ./test.py. test.py
 # --example takes no arguments, so an entry with arguments runs with ./ns3 run in
 # a scratch directory, and its exit code decides: the examples check their
 # results and exit with 1 if a check fails.
+
+no_skip=
+if [ "$1" = --no-skip ]; then
+    no_skip=1
+elif [ $# -gt 0 ]; then
+    echo "Usage: $0 [--no-skip]"
+    exit 1
+fi
 
 cd "$(dirname "$0")/../../.." || exit 1
 p4sim=contrib/p4sim
@@ -33,6 +42,10 @@ failed=()
 skipped=()
 pass() { echo "PASS $1"; }
 skip() {
+    if [ -n "$no_skip" ]; then
+        fail "$1 (not built)"
+        return
+    fi
     echo "SKIP $1 (not built)"
     skipped+=("$1")
 }

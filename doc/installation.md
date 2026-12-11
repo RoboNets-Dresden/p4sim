@@ -213,8 +213,10 @@ lists the examples, and [test/Readme.md](../test/Readme.md) the test suites.
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) is a fork of ns-3
 whose multithreaded simulator runs a network in several threads. It is an option
 for simulations that need the speed; P4sim does not need it. P4sim is tested with
-Unison's release `unison-3.39`, which is ns-3.39 with Unison's changes. BMv2 and
-p4c are installed as for ns-3 (steps 1 and 2 above, or `install.sh`); then:
+Unison's releases `unison-3.39` and `unison-3.46.1`, which are ns-3.39 and
+ns-3.46.1 with Unison's changes; for the second, write `unison-3.46.1` in place of
+`unison-3.39` below. BMv2 and p4c are installed as for ns-3 (steps 1 and 2 above,
+or `install.sh`); then:
 
 ```bash
 cd ~/workdir
@@ -230,11 +232,13 @@ git clone https://github.com/RoboNets-Dresden/p4sim.git contrib/p4sim
 `--enable-mtp` builds Unison's multithreaded simulator and, with it, P4sim's
 `P4MtpHelper`, its test suite `p4-mtp-helper` and the example `p4-multithread`;
 [switch.md](switch.md#parallel-simulators) shows how a program uses them. Without
-`--enable-mtp`, P4sim builds and runs as with ns-3.39.
+`--enable-mtp`, P4sim builds and runs as with the ns-3 release that Unison's is
+based on.
 
-Unison's `./ns3` is the one of ns-3.39, so on Python 3.14 (Ubuntu 26.04) it needs
-the same change ([Quick installation](#quick-installation)). Run this in the
-Unison tree before `./ns3 configure`:
+The `./ns3` of `unison-3.39` is the one of ns-3.39, so on Python 3.14 (Ubuntu
+26.04) it needs the same change ([Quick installation](#quick-installation)); the
+one of `unison-3.46.1` runs as it is. Run this in a `unison-3.39` tree before
+`./ns3 configure`:
 
 ```bash
 python3 - ns3 <<'EOF'

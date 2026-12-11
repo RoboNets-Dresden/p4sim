@@ -13,9 +13,11 @@
 // processor that runs a call only while the switch is alive, under a lock of
 // the switch's own: a client that stops in the middle of a call holds up the
 // calls of its switch alone. Before a switch is destroyed, it stops its server,
-// which then takes no client and interrupts its connections, and its services
-// under the same lock (a call that runs then finishes first); then the threads
-// of the server end. The processor also marks the call in its thread, which is
+// which then takes no client and interrupts its connections, shuts down the
+// connection of the call that runs (which may wait for its client to send the
+// rest of the call or to read the reply), and stops its services under the
+// same lock (the call that runs then ends first); then the threads of the
+// server end. The processor also marks the call in its thread, which is
 // outside the simulation (P4SwitchCore::GetRuntimeCallSwitch()).
 
 #include "ns3/log.h"
@@ -31,6 +33,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <sys/socket.h>
 #include <thrift/TApplicationException.h>
 #include <thrift/TProcessor.h>
 #include <thrift/processor/TMultiplexedProcessor.h>
@@ -38,6 +41,7 @@
 #include <thrift/server/TThreadedServer.h>
 #include <thrift/transport/TBufferTransports.h>
 #include <thrift/transport/TServerSocket.h>
+#include <thrift/transport/TSocket.h>
 #include <utility>
 
 NS_LOG_COMPONENT_DEFINE("P4SwitchCoreThrift");
@@ -158,6 +162,11 @@ struct P4SwitchCore::ThriftGuard
 {
     std::mutex mutex; ///< held while a call runs, and while the switch stops its services
     bool live{true};  ///< the switch runs calls (under mutex)
+    /// For the two below. Taken alone, or by a call under mutex; never the
+    /// other way round.
+    std::mutex socketMutex;
+    int callSocket{-1};   ///< the socket of the call that runs now, or -1
+    bool stopping{false}; ///< StopThriftServices() has begun
 };
 
 /// A Thrift processor that runs a call only while its switch is alive
@@ -187,11 +196,55 @@ class P4SwitchCore::GuardedProcessor : public apache::thrift::TProcessor
         {
             return ReplyDestroyed(in, out);
         }
+        CallSocketScope connection(*m_guard, SocketOf(*out));
         RuntimeCallScope call(m_core);
         return m_processor->process(in, out, connectionContext);
     }
 
   private:
+    /// Makes the socket of a call known to StopThriftServices() while the call
+    /// runs; shuts it down at once if the switch stops already
+    class CallSocketScope
+    {
+      public:
+        CallSocketScope(ThriftGuard& guard, int fd)
+            : m_guard(guard)
+        {
+            std::lock_guard<std::mutex> lock(m_guard.socketMutex);
+            m_guard.callSocket = fd;
+            if (m_guard.stopping && fd >= 0)
+            {
+                ::shutdown(fd, SHUT_RDWR);
+            }
+        }
+
+        ~CallSocketScope()
+        {
+            std::lock_guard<std::mutex> lock(m_guard.socketMutex);
+            m_guard.callSocket = -1;
+        }
+
+        CallSocketScope(const CallSocketScope&) = delete;
+        CallSocketScope& operator=(const CallSocketScope&) = delete;
+
+      private:
+        ThriftGuard& m_guard; ///< the guard of the switch
+    };
+
+    /// The socket of the connection that \p out writes to, as the server
+    /// builds it (a buffered transport over a socket); -1 for another transport
+    static int SocketOf(apache::thrift::protocol::TProtocol& out)
+    {
+        using namespace apache::thrift::transport;
+        std::shared_ptr<TTransport> transport = out.getTransport();
+        if (auto buffered = std::dynamic_pointer_cast<TBufferedTransport>(transport))
+        {
+            transport = buffered->getUnderlyingTransport();
+        }
+        auto tsocket = std::dynamic_pointer_cast<TSocket>(transport);
+        return tsocket ? static_cast<int>(tsocket->getSocketFD()) : -1;
+    }
+
     /// Reads the call and answers it with an exception, as a Thrift processor
     /// answers a call it cannot run
     static bool ReplyDestroyed(std::shared_ptr<apache::thrift::protocol::TProtocol> in,
@@ -329,7 +382,18 @@ P4SwitchCore::StopThriftServices()
     }
     if (m_thriftGuard)
     {
-        // Waits for a call of this switch that runs now
+        {
+            // A call of this switch that runs now ends: it may wait for its
+            // client to send the rest of the call, which the server interrupts,
+            // but also for its client to read the reply, which it does not
+            std::lock_guard<std::mutex> lock(m_thriftGuard->socketMutex);
+            m_thriftGuard->stopping = true;
+            if (m_thriftGuard->callSocket >= 0)
+            {
+                ::shutdown(m_thriftGuard->callSocket, SHUT_RDWR);
+            }
+        }
+        // Waits for that call
         std::lock_guard<std::mutex> lock(m_thriftGuard->mutex);
         m_thriftGuard->live = false;
     }

@@ -12,7 +12,8 @@
  * several threads at once each serve their own services. The server of a
  * destroyed switch closes its connections and its port, and one that cannot
  * take a client ends the process with a message. A client that stops in the
- * middle of a call holds up no other switch. ThriftAddress chooses the address
+ * middle of a call holds up no other switch, and a switch stops its server
+ * also while a client does not read a reply. ThriftAddress chooses the address
  * that the server listens on.
  */
 
@@ -278,15 +279,21 @@ class LaterThriftCall
     std::string m_output; ///< what it printed so far
 };
 
-/// A TCP connection to \p address (an IPv4 address) on \p port; -1 if it fails
+/**
+ * A TCP connection to \p address (an IPv4 address) on \p port; -1 if it fails.
+ * A \p receiveBuffer other than 0 is the size of its receive buffer, in bytes.
+ */
 int
-ConnectTcp(const std::string& address, int port)
+ConnectTcp(const std::string& address, int port, int receiveBuffer = 0)
 {
     const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_port = htons(static_cast<uint16_t>(port));
-    if (fd < 0 || inet_pton(AF_INET, address.c_str(), &to.sin_addr) != 1 ||
+    if (fd < 0 ||
+        (receiveBuffer > 0 &&
+         setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &receiveBuffer, sizeof(receiveBuffer)) != 0) ||
+        inet_pton(AF_INET, address.c_str(), &to.sin_addr) != 1 ||
         connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) != 0)
     {
         if (fd >= 0)
@@ -299,20 +306,20 @@ ConnectTcp(const std::string& address, int port)
 }
 
 /**
- * The bytes of a call of bm_get_config of the "standard" Thrift service, as
- * the runtime CLIs send it (TBinaryProtocol through TMultiplexedProtocol): with
- * \p complete, the whole call; otherwise only its header, as a client that
- * stops in the middle of the call sends it
+ * The bytes of a call of \p method, which takes no arguments, of the "standard"
+ * Thrift service, as the runtime CLIs send it (TBinaryProtocol through
+ * TMultiplexedProtocol): with \p complete, the whole call; otherwise only its
+ * header, as a client that stops in the middle of the call sends it
  */
 std::string
-GetConfigCall(bool complete)
+StandardCall(const std::string& method, bool complete)
 {
     std::string bytes;
     auto put32 = [&bytes](uint32_t value) {
         value = htonl(value);
         bytes.append(reinterpret_cast<const char*>(&value), 4);
     };
-    const std::string name = "standard:bm_get_config";
+    const std::string name = "standard:" + method;
     put32(0x80010001); // version 1, T_CALL
     put32(static_cast<uint32_t>(name.size()));
     bytes += name;
@@ -333,6 +340,36 @@ ReadsReply(int fd, std::chrono::milliseconds timeout)
     return poll(&readable, 1, static_cast<int>(timeout.count())) == 1 &&
            recv(fd, &head, sizeof(head), MSG_WAITALL) == sizeof(head) &&
            ntohl(head) == 0x80010002; // version 1, T_REPLY
+}
+
+/**
+ * Waits until a call holds the lock of the Thrift services of the switch with
+ * Thrift port \p port: a call on a new connection then gets no answer within
+ * 500 ms. Returns that connection, whose call waits for the lock, or -1 if the
+ * calls within 10 s got answers.
+ */
+int
+ConnectWhileInCall(int port)
+{
+    const std::string call = StandardCall("bm_get_config_md5", true);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < end)
+    {
+        const int fd = ConnectTcp("127.0.0.1", port);
+        if (fd < 0)
+        {
+            return -1;
+        }
+        pollfd answer{fd, POLLIN, 0};
+        if (send(fd, call.data(), call.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(call.size()) &&
+            poll(&answer, 1, 500) == 0)
+        {
+            return fd;
+        }
+        close(fd);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return -1;
 }
 
 /**
@@ -1374,9 +1411,9 @@ class P4ThriftServerFailureTestCase : public P4TestCase
  * \ingroup p4sim-tests
  * Each switch guards its Thrift services with a lock of its own. A client of
  * switch A sends the header of a call and stops: the call holds A's lock while
- * it waits for the rest. Meanwhile switch B answers a call and stops its server
- * (as when it is destroyed), each within 10 s. Then A stops too: its server
- * interrupts the call that waits.
+ * it waits for the rest, until another call to A gets no answer. Meanwhile
+ * switch B answers a call and stops its server (as when it is destroyed), each
+ * within 10 s. Then A stops too: it ends the call that waits.
  */
 class P4ThriftStuckClientTestCase : public P4TestCase
 {
@@ -1398,14 +1435,14 @@ class P4ThriftStuckClientTestCase : public P4TestCase
 
         const int stuck = ConnectTcp("127.0.0.1", a->GetThriftPort());
         NS_TEST_ASSERT_MSG_NE(stuck, -1, "Cannot connect to switch A");
-        const std::string header = GetConfigCall(false);
+        const std::string header = StandardCall("bm_get_config", false);
         const bool stuckSent = send(stuck, header.data(), header.size(), MSG_NOSIGNAL) ==
                                static_cast<ssize_t>(header.size());
         // A's server reads the header and waits for the rest, under A's lock
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const int waiting = ConnectWhileInCall(a->GetThriftPort());
 
         const int client = ConnectTcp("127.0.0.1", b->GetThriftPort());
-        const std::string call = GetConfigCall(true);
+        const std::string call = StandardCall("bm_get_config", true);
         const bool answered = client >= 0 &&
                               send(client, call.data(), call.size(), MSG_NOSIGNAL) ==
                                   static_cast<ssize_t>(call.size()) &&
@@ -1414,16 +1451,74 @@ class P4ThriftStuckClientTestCase : public P4TestCase
             std::async(std::launch::async, [core = b->GetCore()]() { core->StopThriftServices(); });
         const bool stopped = stopB.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
 
-        a->GetCore()->StopThriftServices(); // interrupts the call that waits
+        a->GetCore()->StopThriftServices(); // ends the call that waits
         stopB.wait();
-        if (client >= 0)
+        for (int fd : {client, waiting, stuck})
         {
-            close(client);
+            if (fd >= 0)
+            {
+                close(fd);
+            }
         }
-        close(stuck);
         NS_TEST_EXPECT_MSG_EQ(stuckSent, true, "Cannot send to switch A");
+        NS_TEST_EXPECT_MSG_NE(waiting, -1, "The call of A's client never held A's lock");
         NS_TEST_EXPECT_MSG_EQ(answered, true, "Switch B did not answer while A's client waited");
         NS_TEST_EXPECT_MSG_EQ(stopped, true, "Switch B did not stop while A's client waited");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * A client sends a whole call and does not read the reply: the call holds the
+ * lock of the switch's Thrift services while it writes the reply, which here
+ * (bm_get_config of a program padded to 16 MiB) does not fit into the buffers
+ * of the two sockets. The switch still stops its server within 10 s: it shuts
+ * down the connection of the call (StopThriftServices()).
+ */
+class P4ThriftUnreadReplyTestCase : public P4TestCase
+{
+  public:
+    P4ThriftUnreadReplyTestCase()
+        : P4TestCase("A switch stops its Thrift server while a client does not read a reply")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        std::ifstream program(CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json"));
+        std::ostringstream text;
+        text << program.rdbuf();
+        const std::string json = CreateTempDirFilename("padded_v1model.json");
+        const size_t padding = 16 << 20;
+        std::ofstream(json) << text.str() << std::string(padding, ' ');
+        Ptr<P4SwitchNetDevice> sw = CreateSwitch(json, "");
+        P4SwitchCore* core = sw->GetCore();
+        NS_TEST_ASSERT_MSG_GT(core->get_config().size(),
+                              padding,
+                              "The switch did not keep the padded program");
+        core->StartThriftServer();
+
+        const int reader = ConnectTcp("127.0.0.1", sw->GetThriftPort(), 4096);
+        NS_TEST_ASSERT_MSG_NE(reader, -1, "Cannot connect to the switch");
+        const std::string call = StandardCall("bm_get_config", true);
+        const bool sent = send(reader, call.data(), call.size(), MSG_NOSIGNAL) ==
+                          static_cast<ssize_t>(call.size());
+        // The server writes the reply until the buffers are full, under the lock
+        const int waiting = ConnectWhileInCall(sw->GetThriftPort());
+        std::future<void> stop =
+            std::async(std::launch::async, [core]() { core->StopThriftServices(); });
+        const bool stopped = stop.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+        close(reader); // otherwise the write of a server that waits never ends
+        stop.wait();
+        if (waiting >= 0)
+        {
+            close(waiting);
+        }
+        NS_TEST_EXPECT_MSG_EQ(sent, true, "Cannot send the call");
+        NS_TEST_EXPECT_MSG_NE(waiting, -1, "The call never held the lock of the switch");
+        NS_TEST_EXPECT_MSG_EQ(stopped, true, "The switch did not stop while the reply was unread");
     }
 };
 
@@ -1546,6 +1641,7 @@ class P4ControllerTestSuite : public TestSuite
                     P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftServerFailureTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftStuckClientTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftUnreadReplyTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftAddressTestCase, P4SIM_TEST_QUICK);
     }
 };

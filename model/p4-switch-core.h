@@ -212,8 +212,10 @@ class P4SwitchCore : public bm::Switch
      *        destroyed (P4SwitchNetDevice::DoDispose() does), not in a runtime call
      *
      * The server takes no client any more and interrupts the reads of its
-     * connections; a call that runs now finishes first, and a call that arrives
-     * meanwhile is answered with an error ("... destroyed"). Then the server
+     * connections; the connection of a call that runs now is shut down, also if
+     * the call waits for its client to send the rest or to read the reply, and
+     * the call ends first. A call that arrives meanwhile is answered with an
+     * error ("... destroyed") or ends with its connection. Then the server
      * closes its port and its connections, and its threads end: a runtime CLI
      * that comes later cannot connect, and never reaches the freed switch. The
      * switch does not serve again: StartThriftServer() does nothing afterwards,

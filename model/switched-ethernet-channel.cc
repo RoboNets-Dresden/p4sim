@@ -31,6 +31,10 @@
 #include "ns3/packet.h"
 #include "ns3/simulator.h"
 
+#ifdef NS3_MPI
+#include "ns3/mpi-interface.h"
+#endif
+
 NS_LOG_COMPONENT_DEFINE("SwitchedEthernetChannel");
 
 namespace ns3
@@ -531,6 +535,18 @@ SwitchedEthernetChannel::CheckOneSystem() const
             first = node;
             continue;
         }
+#ifdef NS3_MPI
+        // With MPI, the systems are the processes (ranks)
+        NS_ABORT_MSG_IF(MpiInterface::IsEnabled() && node->GetSystemId() != first->GetSystemId(),
+                        "Node " << first->GetId() << " (rank " << first->GetSystemId()
+                                << ") and node " << node->GetId() << " (rank "
+                                << node->GetSystemId()
+                                << ") share a switched-Ethernet link, but only point-to-point "
+                                   "links connect MPI processes. Put both nodes into one rank, "
+                                   "or connect them with a P4 point-to-point link "
+                                   "(P4PointToPointHelper); P4MpiHelper::Partition() keeps the "
+                                   "nodes of a switched-Ethernet link in one rank.");
+#endif
         NS_ABORT_MSG_IF(node->GetSystemId() != first->GetSystemId(),
                         "Node " << first->GetId() << " (system " << first->GetSystemId()
                                 << ") and node " << node->GetId() << " (system "

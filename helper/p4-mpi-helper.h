@@ -78,9 +78,10 @@ class P4MpiHelper
      *
      * Replaces the ranks that the nodes had. Every rank must call it with the
      * same network. Ends the simulation if MPI is not enabled
-     * (MpiInterface::Enable()), if the simulation has started, or if a node of
-     * another rank has applications: they would run in this rank too. Not with
-     * Unison's hybrid simulator (--enable-mtp with --enable-mpi).
+     * (MpiInterface::Enable()), if the simulation has started (also in an
+     * event at 0 s), or if a node of another rank has applications: they would
+     * run in this rank too. Not with Unison's hybrid simulator (--enable-mtp
+     * with --enable-mpi).
      *
      * \param minLookahead see GetRanks()
      * \return the number of groups; with fewer groups than ranks, the highest

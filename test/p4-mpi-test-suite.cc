@@ -23,13 +23,14 @@
  *   ranks an MpiReceiver each, but not those of a link inside one rank;
  *   P4P2PChannel::EnableMpi() gives them to a link installed before MPI.
  * - A packet to the other rank over a link without an MpiReceiver, a packet
- *   bigger than an MPI message of ns-3, and a switch port on a CSMA channel with
- *   a node of another rank each end the simulation with its message.
+ *   bigger than an MPI message of ns-3, a switch port on a CSMA channel with a
+ *   node of another rank, and a switched-Ethernet link between two ranks each
+ *   end the simulation with its message.
  * - A switch of another rank gets no P4 core: no BMv2 and no Thrift port, so
  *   that it can have the explicit ThriftPort of a switch of this rank.
  * - P4MpiHelper::Partition() replaces the ranks of the nodes (all 0 in one
- *   process); without MPI, or once the simulation has started, it ends the
- *   simulation with its message.
+ *   process); without MPI, or once the simulation has started (in an event at
+ *   0 s or later), it ends the simulation with its message.
  */
 
 #include "run-in-child.h"
@@ -269,8 +270,10 @@ enum class Misuse
     NO_RECEIVER, ///< a packet over a link between ranks that has no MpiReceiver
     TOO_BIG,     ///< a packet bigger than an MPI message of ns-3
     CSMA_PORT,   ///< a switch port on a CSMA channel with a node of another rank
-    PARTITION_NO_MPI,  ///< P4MpiHelper::Partition() without MPI
-    PARTITION_STARTED, ///< P4MpiHelper::Partition() once the simulation has started
+    ETHERNET_LINK,      ///< a switched-Ethernet link between two ranks
+    PARTITION_NO_MPI,   ///< P4MpiHelper::Partition() without MPI
+    PARTITION_AT_START, ///< P4MpiHelper::Partition() in an event at 0 s
+    PARTITION_STARTED,  ///< P4MpiHelper::Partition() in an event at 1 us
 };
 
 /**
@@ -315,11 +318,18 @@ class P4MpiMisuseTestCase : public TestCase
         case Misuse::CSMA_PORT:
             return {"A switch port on a CSMA channel with a node of another rank",
                     "but only point-to-point links connect MPI processes"};
+        case Misuse::ETHERNET_LINK:
+            return {"A switched-Ethernet link between two ranks",
+                    "share a switched-Ethernet link, but only point-to-point links connect MPI "
+                    "processes"};
         case Misuse::PARTITION_NO_MPI:
             return {"P4MpiHelper::Partition() without MPI",
                     "P4MpiHelper::Partition(): MPI is not enabled"};
+        case Misuse::PARTITION_AT_START:
+            return {"P4MpiHelper::Partition() in an event at 0 s",
+                    "P4MpiHelper::Partition(): the simulation has started"};
         case Misuse::PARTITION_STARTED:
-            return {"P4MpiHelper::Partition() once the simulation has started",
+            return {"P4MpiHelper::Partition() in an event at 1 us",
                     "P4MpiHelper::Partition(): the simulation has started"};
         }
         NS_ABORT_MSG("Unknown Misuse " << static_cast<int>(misuse));
@@ -365,16 +375,31 @@ class P4MpiMisuseTestCase : public TestCase
                 std::cout << "MARK" << std::endl;
                 break;
             }
+            case Misuse::ETHERNET_LINK: {
+                // A switch of this rank with a host of rank 1 on a
+                // switched-Ethernet port; the switch checks it when it starts
+                EnableMpi();
+                Ptr<Node> node = CreateObject<Node>(0);
+                Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+                node->AddDevice(sw);
+                SwitchedEthernetHelper eth;
+                eth.ConnectHost(sw, CreateObject<Node>(1));
+                std::cout << "MARK" << std::endl;
+                break;
+            }
             case Misuse::PARTITION_NO_MPI: {
                 P4Link(CreateObject<Node>(), CreateObject<Node>());
                 std::cout << "MARK" << std::endl;
                 P4MpiHelper::Partition();
                 break;
             }
+            case Misuse::PARTITION_AT_START:
             case Misuse::PARTITION_STARTED: {
+                // At 0 s, the event runs after the nodes have started
                 EnableMpi();
                 P4Link(CreateObject<Node>(), CreateObject<Node>());
-                Simulator::Schedule(MicroSeconds(1), []() {
+                const Time at = misuse == Misuse::PARTITION_AT_START ? Seconds(0) : MicroSeconds(1);
+                Simulator::Schedule(at, []() {
                     std::cout << "MARK" << std::endl;
                     P4MpiHelper::Partition();
                 });
@@ -653,10 +678,12 @@ class P4MpiTestSuite : public TestSuite
         AddTestCase(new P4MpiMisuseTestCase(Misuse::NO_RECEIVER), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiMisuseTestCase(Misuse::TOO_BIG), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiMisuseTestCase(Misuse::CSMA_PORT), P4SIM_TEST_QUICK);
+        AddTestCase(new P4MpiMisuseTestCase(Misuse::ETHERNET_LINK), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiRemoteSwitchTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiGetRanksTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiPartitionTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiMisuseTestCase(Misuse::PARTITION_NO_MPI), P4SIM_TEST_QUICK);
+        AddTestCase(new P4MpiMisuseTestCase(Misuse::PARTITION_AT_START), P4SIM_TEST_QUICK);
         AddTestCase(new P4MpiMisuseTestCase(Misuse::PARTITION_STARTED), P4SIM_TEST_QUICK);
 #ifdef P4SIM_MPI_EXAMPLE
         AddTestCase(new P4MpiRanksTestCase(), P4SIM_TEST_QUICK);

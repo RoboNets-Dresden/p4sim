@@ -161,7 +161,10 @@ P4MpiHelper::Partition(Time minLookahead)
     NS_ABORT_MSG_IF(!MpiInterface::IsEnabled(),
                     "P4MpiHelper::Partition(): MPI is not enabled. Call MpiInterface::Enable() "
                     "first in the program, before it creates nodes.");
-    NS_ABORT_MSG_IF(!Simulator::Now().IsZero(),
+    // An event at 0 s counts too: by then Simulator::Run() has computed the
+    // lookahead from the ranks the nodes had, and they start at 0 s
+    // (Node::Initialize()) in those ranks
+    NS_ABORT_MSG_IF(!Simulator::Now().IsZero() || Simulator::GetEventCount() > 0,
                     "P4MpiHelper::Partition(): the simulation has started (now "
                         << Simulator::Now().As(Time::S) << "); call it before Simulator::Run()");
     const uint32_t rank = MpiInterface::GetSystemId();

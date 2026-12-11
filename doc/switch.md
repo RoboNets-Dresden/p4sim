@@ -134,20 +134,22 @@ MpiInterface::Disable();
 
 Instead, a program can build its network as for one process and let
 `P4MpiHelper::Partition()` choose the ranks once the links are installed, before
-the applications. It partitions the network by the ports of the switches, as
-`P4MtpHelper` does for Unison: the nodes at the ends of a switched-Ethernet
-link, a CSMA link or any other link but a P4 point-to-point link stay in one
-rank, and so do those of a P4 point-to-point link shorter than the minimum
-lookahead (its argument; ns-3's own point-to-point links stay inside a rank too,
-as they choose a channel between ranks when they are installed). The groups go to the ranks in
-blocks of about the same number of switches, in the order of the nodes, so a
-network built along its topology has few links between ranks; with more ranks
-than groups, the highest ranks get no node. It weighs switches, not traffic:
-when a few switches carry most of the packets, ranks chosen by hand can be
-faster (in `p4-mpi` with 3 ranks, where every packet crosses the two middle
-switches, `--partition` puts both in one rank and takes 3.0 s against 2.3 s
-with switch % ranks). `P4MpiHelper::GetRanks()` shows the ranks without MPI. A node that goes to another rank must not have applications
-yet: they would run in this rank too.
+the applications and before `Simulator::Run()` (not in an event, even at 0 s:
+the nodes start at 0 s in the ranks they have then). It partitions the network
+by the ports of the switches, as `P4MtpHelper` does for Unison: the nodes at the
+ends of a switched-Ethernet link, a CSMA link or any other link but a P4
+point-to-point link stay in one rank, and so do those of a P4 point-to-point
+link shorter than the minimum lookahead (its argument; ns-3's own point-to-point
+links stay inside a rank too, as they choose a channel between ranks when they
+are installed). The groups go to the ranks in blocks of about the same number of
+switches, in the order of the nodes, so a network built along its topology has
+few links between ranks; with more ranks than groups, the highest ranks get no
+node. It weighs switches, not traffic: when a few switches carry most of the
+packets, ranks chosen by hand can be faster (in `p4-mpi` with 3 ranks, where
+every packet crosses the two middle switches, `--partition` puts both in one
+rank and takes 3.0 s against 2.3 s with switch % ranks).
+`P4MpiHelper::GetRanks()` shows the ranks without MPI. A node that goes to
+another rank must not have applications yet: they would run in this rank too.
 
 ```cpp
 #include "ns3/p4-mpi-helper.h"

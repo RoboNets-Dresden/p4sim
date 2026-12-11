@@ -146,6 +146,40 @@ if(NS3_MTP)
   set(p4sim_mtp_tests test/p4-mtp-helper-test-suite.cc)
 endif()
 
+# P4 point-to-point links between the processes (ranks) of ns-3's distributed
+# simulators, another option for speed, and P4MpiHelper, which partitions a
+# network into ranks. The code is compiled only in an ns-3 configured with
+# --enable-mpi (NS3_MPI, which MPI::MPI_CXX brings), and nothing else changes
+# then. Unison's hybrid simulator (--enable-mtp with --enable-mpi) is not
+# supported yet.
+set(p4sim_mpi_sources)
+set(p4sim_mpi_headers)
+set(p4sim_mpi_libraries)
+set(p4sim_mpi_tests)
+if(ENABLE_MPI)
+  set(p4sim_mpi_sources helper/p4-mpi-helper.cc)
+  set(p4sim_mpi_headers helper/p4-mpi-helper.h)
+  set(p4sim_mpi_libraries ${libmpi} MPI::MPI_CXX)
+  set(p4sim_mpi_tests test/p4-mpi-test-suite.cc)
+  # The test that runs the example p4-mpi with mpiexec
+  if(ENABLE_EXAMPLES)
+    set_source_files_properties(test/p4-mpi-test-suite.cc
+                                PROPERTIES COMPILE_DEFINITIONS P4SIM_MPI_EXAMPLE)
+  endif()
+  if(NS3_MTP)
+    message(WARNING "P4sim: with --enable-mtp and --enable-mpi (Unison's hybrid simulator), "
+                    "a P4 point-to-point link between two MPI processes stops the simulation; "
+                    "P4sim supports MPI without --enable-mtp only")
+  endif()
+endif()
+
+# The groups of nodes that P4MtpHelper and P4MpiHelper partition by the ports
+# of the switches (helper/p4-node-groups.h, not installed)
+set(p4sim_parallel_sources)
+if(NS3_MTP OR ENABLE_MPI)
+  set(p4sim_parallel_sources helper/p4-node-groups.cc)
+endif()
+
 # Core module construction
 build_lib(
     LIBNAME p4sim
@@ -191,6 +225,8 @@ build_lib(
         helper/p4-topology-reader-helper.cc
         helper/p4-p2p-helper.cc
         ${p4sim_mtp_sources}
+        ${p4sim_mpi_sources}
+        ${p4sim_parallel_sources}
     HEADER_FILES # equivalent to headers.source
         utils/p4-queue.h
         utils/p4-queue-scheduler.h
@@ -235,6 +271,7 @@ build_lib(
         helper/p4-p2p-helper.h
         helper/p4-net-builder.h
         ${p4sim_mtp_headers}
+        ${p4sim_mpi_headers}
     LIBRARIES_TO_LINK 
         ${libcore} 
         ${libnetwork}  
@@ -244,6 +281,7 @@ build_lib(
         ${libcsma}
         ${libbridge}
         ${p4sim_mtp_libraries}
+        ${p4sim_mpi_libraries}
         ${third_party_libs}
     TEST_SOURCES # equivalent to module_test.source
         test/p4-traffic-manager-test-suite.cc
@@ -271,6 +309,7 @@ build_lib(
         test/p4-latency-test-suite.cc
         test/p4-queue-scheduler-test-suite.cc
         ${p4sim_mtp_tests}
+        ${p4sim_mpi_tests}
 )
 
 # GetP4SimDir() (utils/format-utils.cc) returns the p4sim folder of this build,

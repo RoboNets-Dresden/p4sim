@@ -111,6 +111,18 @@ if(NS3_MTP)
   )
 endif()
 
+# The same line of switches in several MPI processes (ns-3's distributed
+# simulator); only in an ns-3 configured with --enable-mpi. MPI's libraries by
+# their paths: build_lib_example skips an example with a target (MPI::MPI_CXX)
+# that is no module of ns-3
+if(ENABLE_MPI)
+  build_lib_example(
+    NAME p4-mpi
+    SOURCE_FILES p4-mpi.cc
+    LIBRARIES_TO_LINK ${P4SIM_BASE_LIBS} ${libmpi} ${MPI_CXX_LIBRARIES}
+  )
+endif()
+
 # Source routing with custom headers
 build_lib_example(
   NAME p4-source-routing

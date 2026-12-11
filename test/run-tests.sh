@@ -4,7 +4,8 @@
 # exits with 1 if anything fails. A suite or an example that is not built (such
 # as p4-mtp-helper without Unison's --enable-mtp, or p4-ipv4-animation without
 # netanim) is skipped; with --no-skip it fails, as in the CI's job with Unison,
-# which builds them all.
+# which builds them all. The ones that need --enable-mpi (p4-mpi) are skipped in
+# an ns-3 configured without it, also with --no-skip.
 #
 # The suites and the entries without arguments run with ./test.py. test.py
 # --example takes no arguments, so an entry with arguments runs with ./ns3 run in
@@ -26,6 +27,10 @@ suites=$(grep -ho 'TestSuite *( *"[^"]*"' $p4sim/test/*.cc | sed 's/.*"\(.*\)"/\
 # Suites built only in an ns-3 of Unison configured with --enable-mtp; any other
 # suite that is not built fails
 mtp_suites="p4-mtp-helper"
+# Suites and examples built only in an ns-3 configured with --enable-mpi, which
+# enables ns-3's module mpi
+mpi_only="p4-mpi"
+mpi_enabled=$(grep -qs "'ns3-mpi'" .lock-ns3_* && echo 1)
 examples=$(python3 -c "
 exec(open('$p4sim/test/examples-to-run.py').read())
 print('\n'.join(sorted({e[0] for e in cpp_examples})))")
@@ -41,7 +46,13 @@ trap 'rm -rf "$log" "$scratch"' EXIT
 failed=()
 skipped=()
 pass() { echo "PASS $1"; }
+# A run ($1) of a suite or an example ($2) that is not built
 skip() {
+    if [ -z "$mpi_enabled" ] && [[ " $mpi_only " == *" $2 "* ]]; then
+        echo "SKIP $1 (needs --enable-mpi)"
+        skipped+=("$1")
+        return
+    fi
     if [ -n "$no_skip" ]; then
         fail "$1 (not built)"
         return
@@ -56,13 +67,14 @@ fail() {
 
 # One suite (-s <name>) or one example without arguments (--example=<name>)
 run() {
+    local name=${2:-${1#--example=}}
     if ./test.py --no-build "$@" > "$log" 2>&1 < /dev/null && grep -q '1 passed' "$log"; then
         pass "$*"
     elif grep -q '^No example matching the name' "$log"; then
-        skip "$*"
-    elif [ "$1" = -s ] && [[ " $mtp_suites " == *" $2 "* ]] &&
+        skip "$*" "$name"
+    elif [ "$1" = -s ] && [[ " $mtp_suites $mpi_only " == *" $2 "* ]] &&
         grep -q 'an unknown test suite name was requested' "$log"; then
-        skip "$*"
+        skip "$*" "$name"
     else
         fail "$*"
     fi
@@ -75,7 +87,7 @@ run_example() {
         if ./ns3 run --no-build --cwd="$scratch" "$1" > "$log" 2>&1 < /dev/null; then
             pass "--example=$1"
         elif grep -q "Couldn't find the specified program" "$log"; then
-            skip "--example=$1"
+            skip "--example=$1" "${1%% *}"
         else
             fail "--example=$1"
         fi

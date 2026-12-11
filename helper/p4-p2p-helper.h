@@ -123,8 +123,10 @@ class P4PointToPointHelper : public PcapHelperForDevice, public AsciiTraceHelper
      * \return a NetDeviceContainer for nodes
      *
      * Saves you from having to construct a temporary NodeContainer.
-     * Also, if MPI is enabled, for distributed simulations,
-     * appropriate remote point-to-point channels are created.
+     * Also, if MPI is enabled (MpiInterface::Enable(), in an ns-3 configured
+     * with --enable-mpi) and the two nodes are in different ranks
+     * (Node::GetSystemId()), the link carries packets between the two ranks
+     * (P4P2PChannel::EnableMpi()).
      */
     NetDeviceContainer Install(Ptr<Node> a, Ptr<Node> b);
 

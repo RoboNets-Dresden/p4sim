@@ -107,6 +107,79 @@ A swap asked for in a runtime call takes place in the simulation, at the
 next packet event of the switch, as always; the switches start their Thrift
 servers one at a time.
 
+ns-3's MPI simulators run the systems in several processes (ranks), on one
+machine or several. In an ns-3 configured with `--enable-mpi`
+([installation.md](installation.md#several-processes-mpi)), a P4 point-to-point
+link between nodes of two ranks carries its packets through MPI, and they arrive
+at the same times as inside one process; `P4PointToPointHelper::Install()` sets
+the link up for this (`P4P2PChannel::EnableMpi()` does it for a link installed
+before MPI was enabled). Every rank builds the whole network but simulates only
+the nodes of its rank, which each node gets when it is created
+(`CreateObject<Node>(rank)`):
+
+```cpp
+#include "ns3/mpi-interface.h"
+
+GlobalValue::Bind("SimulatorImplementationType",
+                  StringValue("ns3::DistributedSimulatorImpl")); // or ns3::NullMessageSimulatorImpl
+MpiInterface::Enable(&argc, &argv); // first, before any node is created
+const uint32_t rank = MpiInterface::GetSystemId();
+Ptr<Node> sw = CreateObject<Node>(1); // a switch of rank 1, in every rank
+// ... the whole network; the flow tables, applications and traces of the
+//     nodes of this rank (Node::GetSystemId() == rank) only ...
+Simulator::Run();
+Simulator::Destroy();
+MpiInterface::Disable();
+```
+
+Instead, a program can build its network as for one process and let
+`P4MpiHelper::Partition()` choose the ranks once the links are installed, before
+the applications and before `Simulator::Run()` (not in an event, even at 0 s:
+the nodes start at 0 s in the ranks they have then). It partitions the network
+by the ports of the switches, as `P4MtpHelper` does for Unison: the nodes at the
+ends of a switched-Ethernet link, a CSMA link or any other link but a P4
+point-to-point link stay in one rank, and so do those of a P4 point-to-point
+link shorter than the minimum lookahead (its argument; ns-3's own point-to-point
+links stay inside a rank too, as they choose a channel between ranks when they
+are installed). The groups go to the ranks in blocks of about the same number of
+switches, in the order of the nodes, so a network built along its topology has
+few links between ranks; with more ranks than groups, the highest ranks get no
+node. It weighs switches, not traffic: when a few switches carry most of the
+packets, ranks chosen by hand can be faster (in `p4-mpi` with 3 ranks, where
+every packet crosses the two middle switches, `--partition` puts both in one
+rank and takes 3.0 s against 2.3 s with switch % ranks).
+`P4MpiHelper::GetRanks()` shows the ranks without MPI. A node that goes to
+another rank must not have applications yet: they would run in this rank too.
+
+```cpp
+#include "ns3/p4-mpi-helper.h"
+
+// ... MPI enabled; the whole network, with CreateObject<Node>() ...
+P4MpiHelper::Partition();
+// ... the flow tables, applications and traces of the nodes for which
+//     P4MpiHelper::IsLocal(node) is true ...
+```
+
+`examples/p4-mpi.cc` runs a line of switches in any number of ranks, for example
+`./ns3 run p4-mpi --command-template="mpiexec -n 4 %s"`, with the ranks of
+`P4MpiHelper::Partition()` with `--partition`, and receives the same packets at
+the same times with each. A switch of another rank gets no P4 core in
+this process: no BMv2, no Thrift port (so that an explicit `ThriftPort` does not
+clash between the ranks of one machine) and no flow table; its `GetCore()`
+returns null, and a `P4Controller` reaches only the switches of its rank. The
+number in P4sim's log lines (`P4 switch 1 thrift port: 9090`) counts the
+switches of the rank. Only point-to-point links connect ranks: a switch port on
+a CSMA channel with a node of another rank stops the simulation when the switch
+is initialized, as a switched-Ethernet link between two ranks does. An MPI
+message of ns-3 has 2000 bytes: a packet between two ranks whose serialized size
+(headers, tags and payload; a payload of zeros, which ns-3's applications send,
+takes a few bytes only) does not fit beside the 16 bytes of its header (24 with
+the null message simulator) stops the simulation on the sending rank with a
+message, rather than with a truncation error of MPI on the receiving one.
+Unison's hybrid simulator (`--enable-mtp` with `--enable-mpi`) is not supported
+yet: a P4 point-to-point link between two ranks stops the simulation there, and
+so does `P4MpiHelper::Partition()`.
+
 ## Pipeline and queues of the switch
 
 On v1model and PSA, a frame that arrives on a port enters the input buffer of

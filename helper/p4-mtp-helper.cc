@@ -8,6 +8,8 @@
 
 #include "ns3/p4-mtp-helper.h"
 
+#include "p4-node-groups.h"
+
 #include "ns3/abort.h"
 #include "ns3/boolean.h"
 #include "ns3/channel-list.h"
@@ -16,10 +18,9 @@
 #include "ns3/log.h"
 #include "ns3/mtp-interface.h"
 #include "ns3/net-device.h"
-#include "ns3/node-container.h"
 #include "ns3/node-list.h"
+#include "ns3/node.h"
 #include "ns3/object-factory.h"
-#include "ns3/p4-switch-net-device.h"
 #include "ns3/simple-channel.h"
 #include "ns3/simple-net-device.h"
 #include "ns3/simulator-impl.h"
@@ -28,8 +29,6 @@
 #include "ns3/switched-ethernet-channel.h"
 
 #include <algorithm>
-#include <map>
-#include <numeric>
 #include <string>
 
 namespace ns3
@@ -115,55 +114,6 @@ ShowToUnison(Ptr<SwitchedEthernetChannel> channel)
     }
 }
 
-/// The sets of nodes that must be in one system, by node ID (union-find)
-class NodeSets
-{
-  public:
-    /// \param n the number of nodes
-    explicit NodeSets(uint32_t n)
-        : m_parent(n)
-    {
-        std::iota(m_parent.begin(), m_parent.end(), 0);
-    }
-
-    /**
-     * \param id a node ID
-     * \return the smallest node ID of its set
-     */
-    uint32_t Find(uint32_t id)
-    {
-        while (m_parent[id] != id)
-        {
-            m_parent[id] = m_parent[m_parent[id]];
-            id = m_parent[id];
-        }
-        return id;
-    }
-
-    /**
-     * Put \p node and the nodes of the devices on \p channel into one set
-     * \param node a node
-     * \param channel a channel of one of its devices
-     */
-    void Join(Ptr<Node> node, Ptr<Channel> channel)
-    {
-        for (std::size_t i = 0; i < channel->GetNDevices(); i++)
-        {
-            Ptr<NetDevice> device = channel->GetDevice(i);
-            Ptr<Node> other = device ? device->GetNode() : nullptr;
-            if (other)
-            {
-                uint32_t a = Find(node->GetId());
-                uint32_t b = Find(other->GetId());
-                m_parent[std::max(a, b)] = std::min(a, b);
-            }
-        }
-    }
-
-  private:
-    std::vector<uint32_t> m_parent; ///< the parent of each node in its set
-};
-
 } // namespace
 
 void
@@ -181,45 +131,10 @@ std::vector<uint32_t>
 P4MtpHelper::GetSystems(Time minLookahead, Links links)
 {
     NS_LOG_FUNCTION(minLookahead << links);
-    const NodeContainer nodes = NodeContainer::GetGlobal();
-    NodeSets sets(NodeList::GetNNodes());
-    for (auto it = nodes.Begin(); it != nodes.End(); ++it)
-    {
-        Ptr<Node> node = *it;
-        for (uint32_t i = 0; i < node->GetNDevices(); i++)
-        {
-            Ptr<NetDevice> device = node->GetDevice(i);
-            if (Ptr<P4SwitchNetDevice> sw = DynamicCast<P4SwitchNetDevice>(device))
-            {
-                // The channel of a switch joins its bridge ports, which are
-                // devices of this node themselves; each switched-Ethernet port
-                // has a channel of its own
-                for (uint32_t port = 0; port < sw->GetNPorts(); port++)
-                {
-                    Ptr<SwitchedEthernetChannel> channel = sw->GetPortChannel(port);
-                    if (channel && !ConnectsSystems(sw, channel, minLookahead, links))
-                    {
-                        sets.Join(node, channel);
-                    }
-                }
-                continue;
-            }
-            Ptr<Channel> channel = device->GetChannel();
-            if (channel && !ConnectsSystems(device, channel, minLookahead, links))
-            {
-                sets.Join(node, channel);
-            }
-        }
-    }
-    std::vector<uint32_t> systems(NodeList::GetNNodes(), 0);
-    std::map<uint32_t, uint32_t> setSystems; // the smallest node ID of a set, its system
-    for (auto it = nodes.Begin(); it != nodes.End(); ++it)
-    {
-        const uint32_t id = (*it)->GetId();
-        const uint32_t next = setSystems.size() + 1;
-        systems[id] = setSystems.emplace(sets.Find(id), next).first->second;
-    }
-    return systems;
+    return P4NodeGroups::GroupNodes(
+        [minLookahead, links](Ptr<NetDevice> device, Ptr<Channel> channel) {
+            return ConnectsSystems(device, channel, minLookahead, links);
+        });
 }
 
 uint32_t

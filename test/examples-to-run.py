@@ -64,6 +64,7 @@ cpp_examples = [
     ("p4-multithread", "True", "False"),
     ("p4-multithread --threads=0", "True", "False"),
     ("p4-multithread --ethernet", "True", "False"),
+    ("p4-mpi", "True", "False"),
     ("p4-v1model-ipv4-forwarding-bridge", "True", "False"),
     ("p4-v1model-ipv4-forwarding-bridge --channelType=csma", "True", "False"),
     ("p4-voq-fabric-integration", "True", "False"),

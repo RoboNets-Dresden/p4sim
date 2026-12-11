@@ -132,6 +132,10 @@ class SwitchedEthernetChannel : public Channel
 
     /**
      * \brief Mark a device as inactive (detached).
+     *
+     * On a link between systems (SetBetweenSystems()), Detach() and Reattach()
+     * stop the simulation: the other end reads this state from another thread.
+     *
      * \param device Device to detach.
      * \return true if the device was found and is now inactive.
      */
@@ -269,13 +273,40 @@ class SwitchedEthernetChannel : public Channel
      * from a node of another system could arrive in the past of its receiver.
      * The devices call this when they are initialized, after the simulator has
      * given the nodes their systems. With one system, as in a sequential
-     * simulation, it does nothing.
+     * simulation, or on a link between systems (SetBetweenSystems()), it does
+     * nothing.
      */
     void CheckOneSystem() const;
 
   private:
+    friend class P4MtpHelper;
+
+    /**
+     * \brief Let the two devices of this link be on nodes of different systems
+     *
+     * Only for P4MtpHelper::Partition(), which calls this for a link that it
+     * cuts, after it has shown the delay of the link to Unison's multithreaded
+     * simulator through a point-to-point device at each end. Without those
+     * devices, Unison would not keep the two systems a delay apart, and a frame
+     * could arrive in the past of its receiver; so this is private. A frame
+     * changes only the state of the side of the channel that sends it, so that
+     * the two ends can run in two threads at once. Detach() and Reattach()
+     * change the state that the other end reads, so on such a link they stop
+     * the simulation. The Delay, DataRate and Framing of the link must not
+     * change either: Unison keeps the delay of the added devices, and the other
+     * end reads the rate and the framing.
+     */
+    void SetBetweenSystems();
+
+    /**
+     * Stop the simulation if the link connects two systems (SetBetweenSystems())
+     * \param call the function that would change the state of a device
+     */
+    void AbortIfBetweenSystems(const char* call) const;
+
     DataRate m_bps; ///< Link data rate
     Time m_delay;   ///< Propagation delay
+    bool m_betweenSystems; ///< whether the link connects two systems (SetBetweenSystems())
 
     std::vector<P4SwitchDeviceRec> m_deviceList; ///< Attached device records (max 2)
 

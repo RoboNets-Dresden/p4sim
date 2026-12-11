@@ -187,11 +187,12 @@ Scope and Limitations
   simulation when its devices are initialized (``doc/switch.md``); connect the
   systems with P4 point-to-point links.  With Unison (``--enable-mtp``),
   ``P4MtpHelper`` partitions a P4sim network by the ports of its switches,
-  which Unison's automatic partition does not see.  With Unison, a runtime
-  call through Thrift reads the time at which the switch last read the clock,
-  since Unison has no clock for the thread of the Thrift server.  A parallel
-  simulation is an option that the program chooses; with |ns3|'s default
-  simulator, none of this applies.
+  which Unison's automatic partition does not see, and with
+  ``P2P_AND_ETHERNET_LINKS`` it cuts switched-Ethernet links too.  With
+  Unison, a runtime call through Thrift reads the time at which the switch
+  last read the clock, since Unison has no clock for the thread of the Thrift
+  server.  A parallel simulation is an option that the program chooses; with
+  |ns3|'s default simulator, none of this applies.
 
 ``doc/TODO.md`` in the module lists the open items.
 

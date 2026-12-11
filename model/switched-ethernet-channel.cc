@@ -119,7 +119,8 @@ SwitchedEthernetChannel::GetTypeId()
 }
 
 SwitchedEthernetChannel::SwitchedEthernetChannel()
-    : Channel()
+    : Channel(),
+      m_betweenSystems(false)
 {
     NS_LOG_FUNCTION_NOARGS();
     m_State[0] = IDLE_STATE;
@@ -167,6 +168,7 @@ SwitchedEthernetChannel::Detach(Ptr<P4SwitchNetDevice> device)
 {
     NS_LOG_FUNCTION(this << device);
     NS_ASSERT(device);
+    AbortIfBetweenSystems("Detach");
 
     for (auto& rec : m_deviceList)
     {
@@ -183,6 +185,7 @@ bool
 SwitchedEthernetChannel::Detach(uint32_t deviceId)
 {
     NS_LOG_FUNCTION(this << deviceId);
+    AbortIfBetweenSystems("Detach");
 
     if (deviceId >= m_deviceList.size())
     {
@@ -201,6 +204,7 @@ bool
 SwitchedEthernetChannel::Reattach(uint32_t deviceId)
 {
     NS_LOG_FUNCTION(this << deviceId);
+    AbortIfBetweenSystems("Reattach");
 
     if (deviceId >= m_deviceList.size())
     {
@@ -219,6 +223,7 @@ SwitchedEthernetChannel::Reattach(Ptr<P4SwitchNetDevice> device)
 {
     NS_LOG_FUNCTION(this << device);
     NS_ASSERT(device);
+    AbortIfBetweenSystems("Reattach");
 
     for (auto& rec : m_deviceList)
     {
@@ -489,8 +494,29 @@ SwitchedEthernetChannel::GetDelay() const
 }
 
 void
+SwitchedEthernetChannel::SetBetweenSystems()
+{
+    NS_LOG_FUNCTION(this);
+    m_betweenSystems = true;
+}
+
+void
+SwitchedEthernetChannel::AbortIfBetweenSystems(const char* call) const
+{
+    NS_ABORT_MSG_IF(m_betweenSystems,
+                    "SwitchedEthernetChannel::"
+                        << call
+                        << "(): the link connects two systems, which run in different threads; "
+                           "the other end reads the state of the device from its own thread");
+}
+
+void
 SwitchedEthernetChannel::CheckOneSystem() const
 {
+    if (m_betweenSystems)
+    {
+        return;
+    }
     Ptr<Node> first;
     for (const P4SwitchDeviceRec& rec : m_deviceList)
     {
@@ -516,7 +542,8 @@ SwitchedEthernetChannel::CheckOneSystem() const
                                    "point-to-point link (P4PointToPointHelper). The "
                                    "automatic partition of Unison for ns-3 "
                                    "(MtpInterface::Enable()) does not see switched-Ethernet "
-                                   "links; P4MtpHelper::Partition() does.");
+                                   "links; P4MtpHelper::Partition() does, and cuts them "
+                                   "with P4MtpHelper::P2P_AND_ETHERNET_LINKS.");
     }
 }
 

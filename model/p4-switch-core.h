@@ -51,6 +51,7 @@ class TServer;
 } // namespace apache
 
 class P4RuntimeCallTestCase;
+class P4WarnOnceThreadsTestCase;
 
 namespace ns3
 {
@@ -770,7 +771,8 @@ class P4SwitchCore : public bm::Switch
      */
     virtual bool HoldsQueuedFrames() const;
 
-    /// Print a warning on stderr, once per switch and text
+    /// Print a warning on stderr, once per switch and text; also from a runtime
+    /// call, while the simulation runs
     void WarnOnce(const std::string& message);
 
     /// A field of the PHV, found by its name once per program: the index of its
@@ -1071,6 +1073,8 @@ class P4SwitchCore : public bm::Switch
   private:
     /// Puts its switch into the mode of a simulator with a clock per thread
     friend class ::P4RuntimeCallTestCase;
+    /// Calls WarnOnce() from several threads
+    friend class ::P4WarnOnceThreadsTestCase;
 
     /// Look up the scheduler's input and output fields in the loaded program;
     /// end the simulation if one is missing
@@ -1325,6 +1329,7 @@ class P4SwitchCore : public bm::Switch
     std::unordered_map<uint32_t, EgressBooking> m_egressBookings; //!< per port
     uint64_t m_egressBusyDrops{0};                                //!< see GetEgressBusyDrops()
     std::set<std::string> m_warnings;                    //!< printed by WarnOnce()
+    std::mutex m_warningsMutex; //!< guards m_warnings: a runtime call may warn (reset_state())
     std::unique_ptr<P4LearningTable> m_learningTable;    //!< see SetLearningTable()
 
     /// @return the lock of the learning table (P4LearningTable::LockControlPlane()),

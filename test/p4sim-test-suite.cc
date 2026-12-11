@@ -6,8 +6,9 @@
  * manager, Thrift ports never collide, BmLogLevel controls the BMv2 pipeline log
  * (off by default), the deprecated attributes are still accepted, errors in a
  * flow table are reported, and a switch runs commands again during the
- * simulation. The switches have no ports, so no packet is sent, and only those of
- * the last two test cases have a flow table and so a Thrift server.
+ * simulation. WarnOnce() prints each warning once, also from several threads at
+ * once. The switches have no ports, so no packet is sent, and only those of the
+ * two flow-table test cases have a flow table and so a Thrift server.
  */
 
 #include "ns3/core-module.h"
@@ -26,7 +27,9 @@
 #include <map>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace ns3;
 
@@ -491,6 +494,71 @@ class P4BmLogLevelTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
+ * WarnOnce() from eight threads at once, as a runtime call (reset_state()) and
+ * the simulation may warn at the same time: each of 200 warnings is printed
+ * once, on a line of its own. Meanwhile stderr goes to a temporary file.
+ */
+class P4WarnOnceThreadsTestCase : public P4TestCase
+{
+  public:
+    P4WarnOnceThreadsTestCase()
+        : P4TestCase("WarnOnce from several threads at once prints each warning once")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        Ptr<P4SwitchNetDevice> sw =
+            CreateSwitch(0, CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json"));
+        P4SwitchCore* core = sw->GetCore();
+        const std::string output = CreateTempDirFilename("warn-once.txt");
+        std::cerr.flush();
+        const int saved = ::dup(STDERR_FILENO);
+        const int file = ::open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        const bool redirected = saved >= 0 && file >= 0 && ::dup2(file, STDERR_FILENO) >= 0;
+        if (file >= 0)
+        {
+            ::close(file);
+        }
+        NS_TEST_ASSERT_MSG_EQ(redirected, true, "Cannot write stderr to " << output);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 8; t++)
+        {
+            threads.emplace_back([core]() {
+                for (int i = 0; i < 200; i++)
+                {
+                    core->WarnOnce("test warning " + std::to_string(i));
+                }
+            });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join();
+        }
+        std::cerr.flush();
+        ::dup2(saved, STDERR_FILENO);
+        ::close(saved);
+
+        std::map<std::string, int> printed;
+        std::ifstream in(output);
+        for (std::string line; std::getline(in, line);)
+        {
+            printed[line]++;
+        }
+        NS_TEST_EXPECT_MSG_EQ(printed.size(), 200, "Not 200 different lines");
+        bool once = true;
+        for (const auto& [line, count] : printed)
+        {
+            once = once && count == 1;
+        }
+        NS_TEST_EXPECT_MSG_EQ(once, true, "A warning was printed more than once");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * Switch set-up tests.
  */
 class P4simTestSuite : public TestSuite
@@ -513,6 +581,7 @@ class P4simTestSuite : public TestSuite
         AddTestCase(new P4DeprecatedAttributesTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4FlowTableErrorsTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4FlowTableAgainTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4WarnOnceThreadsTestCase, P4SIM_TEST_QUICK);
     }
 };
 

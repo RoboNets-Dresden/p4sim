@@ -15,16 +15,16 @@ No environment variable is needed, and suites can run in parallel.
 
 ## Suites
 
-24 suites, 343 test cases (341 with a BMv2 without
+24 suites, 344 test cases (342 with a BMv2 without
 [`patches/bmv2-meter-clock.patch`](../patches/bmv2-meter-clock.patch), see
 `p4-packet`). The first seven do not need BMv2. In an ns-3 of
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) configured with
-`--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 364 test cases;
+`--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 365 test cases;
 `run-tests.sh` skips it in any other ns-3. `run-tests.sh --no-skip` fails on
 a suite or an example that is not built, as the CI's job with Unison does.
 
 In an ns-3 configured with `--enable-mpi` and with OpenMPI (or another MPI)
-installed, `p4-mpi` is built too: 25 suites, 355 test cases (354 without
+installed, `p4-mpi` is built too: 25 suites, 356 test cases (355 without
 `--enable-examples`). `run-tests.sh` skips it, and the example `p4-mpi`, in an
 ns-3 without `--enable-mpi`, also with `--no-skip`. Its test that runs the
 example starts `mpiexec` with up to 3 ranks; OpenMPI starts more ranks than
@@ -40,7 +40,7 @@ as root only with `OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`.
 | `switched-ethernet-host` | the transmit queue of a host device; short frames keep the exact line rate on 100 and 400 Gbps links and at the default rate, 10 Gbps; a link between nodes of two systems (`Node::GetSystemId()`, as a parallel simulator gives them) stops the simulation, between hosts and between switches (each in a child process), and nodes of one system run |
 | `p4-queue` | egress queue: capacity, rate, FIFO, per-port rate, priorities |
 | `p4-traffic-manager` | the VOQ + fabric traffic manager |
-| `p4sim` | v1model, PSA and PNA load their program; Thrift ports; `BmLogLevel` and its default, `off`; errors in a flow table are printed with file and line; a switch runs commands again during the simulation; the deprecated `ChannelType` and `EnableTracing` are still accepted |
+| `p4sim` | v1model, PSA and PNA load their program; Thrift ports; `BmLogLevel` and its default, `off`; errors in a flow table are printed with file and line; a switch runs commands again during the simulation; the deprecated `ChannelType` and `EnableTracing` are still accepted; `WarnOnce()` from eight threads at once prints each warning once |
 | `p4-packet` | frames sent into a switch and the frames that leave it, on v1model, PNA, PSA and the pipeline core; a frame from a host on a switched-Ethernet port enters on that port; the PSA and PNA externs `Counter`, `Meter`, `Hash` (also with a max of 0, which counts as 1) and `InternetChecksum`, and `Random`, which p4c compiles into v1model's `random()`; `remove_header` on a member of a header union: the packet length loses the bytes of the member that BMv2 invalidates (since BMv2 1.15.9 any member invalidates the union); `random()` follows ns-3's seed and run, with an engine per switch; a direct meter counts simulation time on v1model and the pipeline core (only with a BMv2 that has `patches/bmv2-meter-clock.patch`), and a switch warns once per direct meter if it counts wall-clock time (also after a program swap); v1model gives the program the ingress and egress timestamps and the parser error (`PacketTooShort`, `NoError`); clones to a multicast group and a port at once (`AddMirroringSession(session, port, group)`) on v1model, PSA and the pipeline core; another drop port (`DropPort`) on v1model and the pipeline core, per switch; the pipeline core's resubmit, recirculation, clones (also to a multicast group), multicast and LAG multicast, action profiles and selectors, multicast groups and nodes that the runtime CLI commands of an `.stf` file change (`P4FlowTableLoader`), and its limit of passes for a program that resubmits or clones without end; v1model and PSA drop a frame that goes back into the pipeline (resubmit, recirculation, an egress clone that the egress drops) more than 4096 times at one point in time, with one warning per switch (also on the VOQ path), and each frame on its own; a frame whose passes take time (`PipelineDelay`, `SwitchRate`) goes back more often and still leaves |
 | `p4-externs` | a meter extern of a PSA or PNA program counts simulation time (rates set by `psa_switch_CLI` or `P4RuntimeApi`); `P4RuntimeApi` reads, writes and resets a PSA counter extern and sets, reads and unsets meter rates, by index and for the whole array |
 | `p4-controller` | `P4Controller`, read back from the switch: flow entries on v1model, PSA, PNA and the pipeline core, action profiles and a meter array on v1model (the rates read through `P4Controller` too), mirroring sessions on v1model and PSA, also one to a port and a multicast group (read with `psa_switch_CLI`); `P4RuntimeApi` with a null output argument fails; the mirroring, queue and time commands of `simple_switch_CLI` and `psa_switch_CLI`; `StartThriftServer` with a flow table loaded in the process; four switches that start their Thrift servers in four threads at once each serve the commands of their target; the Thrift server of a destroyed switch closes the connections opened before and its port, and one that cannot take a client (`accept()` fails) ends the process with a message (in a child process); a client that stops in the middle of a call holds up neither the calls nor the stop of another switch; `ThriftAddress`: by default the server listens on all addresses, with `127.0.0.2` on that address alone, where the CLI that loads the flow table connects |

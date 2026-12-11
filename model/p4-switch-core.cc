@@ -1112,6 +1112,8 @@ P4SwitchCore::GetLearningTable() const
 void
 P4SwitchCore::WarnOnce(const std::string& message)
 {
+    // reset_state() warns in a runtime call, while the simulation may warn too
+    std::lock_guard<std::mutex> lock(m_warningsMutex);
     if (m_warnings.insert(message).second)
     {
         std::cerr << "P4sim warning: switch " << m_p4SwitchId << ": " << message << std::endl;

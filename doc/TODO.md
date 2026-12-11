@@ -122,9 +122,8 @@ line (bridge ports only, the old timing model) and gets no more changes.
 - **Runtime CLI during the simulation.** The Thrift server of a switch runs in
   its own thread, so a CLI that runs during the simulation changes the switch
   without synchronisation with it. The CLIs are for before and after the
-  simulation, `P4Controller` for changes during it. (A CLI that connects after
-  its switch was destroyed gets an error: the services of a switch stop before
-  it is destroyed.)
+  simulation, `P4Controller` for changes during it. (The server of a switch stops
+  before the switch is destroyed, and closes its connections.)
 - **Target profiles** ([latency-model.md](latency-model.md)).
   - Cut-through works with v1model, switched-Ethernet ports and no buffer only;
     Tofino's cut-through with a queue, PSA and bridge ports have no model.

@@ -6,26 +6,39 @@
  * Authors: Mingyu Ma <mingyu.ma@tu-dresden.de>
  */
 
-// The Thrift services of a switch, guarded. BMv2 starts one Thrift server per
-// switch, in a thread of its own that runs until the process ends, and its
-// handlers keep a plain pointer to the switch. So every service of a switch is
-// registered behind a processor that runs a call only while the switch is
-// alive, under one lock; a switch stops its services under the same lock
-// before it is destroyed, and a call that runs then finishes first. The
+// The Thrift server of a switch, with its services guarded. Each switch runs a
+// server of its own, in a thread of its own, as BMv2's simple_switch does; its
+// services are registered before that thread starts. Their handlers keep a
+// plain pointer to the switch, so every service is registered behind a
+// processor that runs a call only while the switch is alive, under one lock.
+// Before a switch is destroyed, it stops its server, which then takes no client,
+// and its services under the same lock (a call that runs then finishes first);
+// then the threads of the server end. The
 // processor also marks the call in its thread, which is outside the simulation
 // (P4SwitchCore::GetRuntimeCallSwitch()).
 
 #include "ns3/log.h"
 #include "ns3/p4-switch-core.h"
 
+#include <atomic>
 #include <bm/SimplePre.h>
 #include <bm/SimplePreLAG.h>
 #include <bm/Standard.h>
-#include <bm/bm_runtime/bm_runtime.h>
+#include <cstdlib>
+#include <future>
+#include <iostream>
 #include <mutex>
 #include <set>
+#include <sstream>
+#include <string>
 #include <thrift/TApplicationException.h>
 #include <thrift/TProcessor.h>
+#include <thrift/processor/TMultiplexedProcessor.h>
+#include <thrift/protocol/TBinaryProtocol.h>
+#include <thrift/server/TThreadedServer.h>
+#include <thrift/transport/TBufferTransports.h>
+#include <thrift/transport/TServerSocket.h>
+#include <utility>
 
 NS_LOG_COMPONENT_DEFINE("P4SwitchCoreThrift");
 
@@ -164,6 +177,63 @@ class GuardedProcessor : public apache::thrift::TProcessor
     uint64_t m_id;                                           ///< the ID of the switch
 };
 
+/// Tells P4SwitchCore::ServeThrift() that the server listens, or why it does not
+class ServerStart : public apache::thrift::server::TServerEventHandler
+{
+  public:
+    /// @param where the switch and the port, for the message of a failure
+    explicit ServerStart(std::string where)
+        : m_where(std::move(where))
+    {
+    }
+
+    /// @return the result: an empty string once the server listens, otherwise why not
+    std::future<std::string> GetResult()
+    {
+        return m_result.get_future();
+    }
+
+    /// The server listens (Thrift calls it once it has bound its port)
+    void preServe() override
+    {
+        Set("");
+    }
+
+    /**
+     * The server ended
+     * @param error why, or an empty string if it was stopped
+     */
+    void Ended(const std::string& error)
+    {
+        if (!m_set)
+        {
+            Set(error.empty() ? "it ended before it listened" : error);
+            return;
+        }
+        if (!error.empty())
+        {
+            // It may have left its port open and its connections running, or
+            // closed its port while the simulation goes on: end the process, as
+            // an exception did in the thread of BMv2's server
+            std::cerr << "P4sim: the Thrift server of " << m_where << " failed: " << error
+                      << std::endl;
+            std::abort();
+        }
+    }
+
+  private:
+    /// @param result the result of GetResult()
+    void Set(const std::string& result)
+    {
+        m_set = true;
+        m_result.set_value(result);
+    }
+
+    std::promise<std::string> m_result; ///< see GetResult()
+    bool m_set{false};                  ///< m_result is set; only the server's thread uses it
+    std::string m_where;                ///< the switch and the port
+};
+
 } // namespace
 
 P4SwitchCore*
@@ -181,8 +251,7 @@ P4SwitchCore::GuardThriftServices()
         m_thriftId = g_nextThriftId++;
         LiveSwitches().insert(m_thriftId);
     }
-    // The server registered BMv2's services unguarded, as in bm_runtime::serve():
-    // register them again, behind the guard
+    // BMv2's services, as bm_runtime::serve() registers them
     AddThriftService("standard",
                      std::make_shared<bm_runtime::standard::StandardProcessor>(
                          bm_runtime::standard::get_handler(this)));
@@ -206,18 +275,78 @@ P4SwitchCore::AddThriftService(const std::string& name,
                                std::shared_ptr<apache::thrift::TProcessor> processor)
 {
     NS_LOG_FUNCTION(this << name);
-    bm_runtime::processor_->registerProcessor(
+    NS_ASSERT_MSG(m_thriftProcessor, "AddThriftService() before ServeThrift()");
+    m_thriftProcessor->registerProcessor(
         name,
         std::make_shared<GuardedProcessor>(std::move(processor), this, m_thriftId));
+}
+
+void
+P4SwitchCore::ServeThrift(int port)
+{
+    NS_LOG_FUNCTION(this << port);
+    using namespace apache::thrift;
+    // As bm_runtime::serve() does, but with the services registered before the
+    // thread starts: no call can come before them
+    m_thriftProcessor = std::make_shared<TMultiplexedProcessor>();
+    GuardThriftServices();
+    m_thriftServer = std::make_shared<server::TThreadedServer>(
+        m_thriftProcessor,
+        std::make_shared<transport::TServerSocket>(port),
+        std::make_shared<transport::TBufferedTransportFactory>(),
+        std::make_shared<protocol::TBinaryProtocolFactory>());
+    std::ostringstream where;
+    where << "switch ID " << m_p4SwitchId << " (port " << port << ")";
+    auto start = std::make_shared<ServerStart>(where.str());
+    m_thriftServer->setServerEventHandler(start);
+    std::future<std::string> listens = start->GetResult();
+    std::atomic<bool>* stopped = &m_thriftStopped;
+    m_thriftThread = std::thread([server = m_thriftServer, start, stopped]() {
+        try
+        {
+            server->serve();
+            // serve() returns when it is stopped, but also when it cannot take
+            // a client any more (accept() fails, for instance without a free
+            // file descriptor)
+            start->Ended(*stopped ? "" : "it stopped taking clients");
+        }
+        catch (const std::exception& e)
+        {
+            start->Ended(e.what());
+        }
+    });
+    std::string error = listens.get();
+    if (!error.empty())
+    {
+        m_thriftThread.join();
+        NS_FATAL_ERROR("Switch ID " << m_p4SwitchId << ": the Thrift server cannot listen on port "
+                                    << port << ": " << error);
+    }
 }
 
 void
 P4SwitchCore::StopThriftServices()
 {
     NS_LOG_FUNCTION(this);
-    // Waits for a call that runs now
-    std::lock_guard<std::mutex> lock(ThriftMutex());
-    LiveSwitches().erase(m_thriftId);
+    NS_ASSERT_MSG(GetRuntimeCallSwitch() == nullptr, "StopThriftServices() in a runtime call");
+    // Before the server stops, so that its thread knows that it was stopped
+    m_thriftStopped = true;
+    // The server first: it takes no client any more, and interrupts the reads of
+    // its connections, also one that a call waits for under the lock
+    if (m_thriftThread.joinable())
+    {
+        m_thriftServer->stop();
+    }
+    {
+        // Waits for a call that runs now
+        std::lock_guard<std::mutex> lock(ThriftMutex());
+        LiveSwitches().erase(m_thriftId);
+    }
+    // Then the server closes its port and its connections, and their threads end
+    if (m_thriftThread.joinable())
+    {
+        m_thriftThread.join();
+    }
 }
 
 } // namespace ns3

@@ -38,7 +38,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bm/bm_runtime/bm_runtime.h>
 #include <bm/bm_sim/dev_mgr.h>
 #include <bm/bm_sim/meters.h>
 #include <bm/bm_sim/options_parse.h>
@@ -63,7 +62,6 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
-#include <thread>
 #include <type_traits>
 #include <unistd.h>
 
@@ -290,7 +288,7 @@ IsTcpPortFree(int port)
     int sock = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (sock < 0)
     {
-        return true; // cannot check; BMv2 reports a real conflict later
+        return true; // cannot check; the Thrift server reports a real conflict later
     }
     int one = 1;
     // Like the Thrift server: a connection in TIME_WAIT does not make the port busy
@@ -302,24 +300,6 @@ IsTcpPortFree(int port)
     bool isFree = ::bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
     ::close(sock);
     return isFree;
-}
-
-/// True if a server on this host accepts TCP connections on port \p port
-bool
-ServerListens(int port)
-{
-    int sock = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (sock < 0)
-    {
-        return false;
-    }
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(static_cast<uint16_t>(port));
-    bool listens = ::connect(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
-    ::close(sock);
-    return listens;
 }
 
 /**
@@ -615,8 +595,8 @@ P4SwitchCore::~P4SwitchCore()
     Simulator::Cancel(m_ingressEvent);
     Simulator::Cancel(m_pipelineEvent);
     Simulator::Cancel(m_swapEvent);
-    // In case P4SwitchNetDevice::DoDispose() did not: the Thrift server keeps
-    // running and must not reach this switch any more
+    // In case P4SwitchNetDevice::DoDispose() did not: no Thrift call may reach
+    // this switch any more
     StopThriftServices();
     // A queued packet returns its PHV to this switch when it is freed: free
     // them now, as someone may keep the scheduler (GetQueueScheduler())
@@ -1867,44 +1847,26 @@ void
 P4SwitchCore::StartThriftServer()
 {
     // The server is started once per switch: later calls use it. A second
-    // server could not bind the port, and BMv2 would end the process.
-    if (m_thriftServerStarted)
+    // server could not bind the port. A stopped switch does not serve again.
+    if (m_thriftServerStarted || m_thriftStopped)
     {
         return;
     }
     NS_ABORT_MSG_IF(m_thriftPort == 0,
                     "Switch ID " << m_p4SwitchId
                                  << ": StartThriftServer() before InitializeSwitchFromP4Json()");
-    // One switch at a time: a parallel simulator runs the switches in several
-    // threads, and each server points bm_runtime::processor_ to its own processor
+    // One switch at a time: a parallel simulator may start the servers of
+    // switches in several threads, and each counts the free file descriptors of
+    // the process
     static std::mutex startMutex;
     std::lock_guard<std::mutex> lock(startMutex);
     std::string files = CheckFileDescriptors(THRIFT_FILE_DESCRIPTORS);
     NS_ABORT_MSG_IF(!files.empty(), "Switch ID " << m_p4SwitchId << ": " << files);
     m_thriftServerStarted = true;
-    int port = get_runtime_port();
-    // The server thread points bm_runtime::processor_ to its processor, registers
-    // BMv2's services, and then listens. For the second and later switches of a
-    // process, start_server() returns before that, so wait until the server
-    // listens (at most 5 s): then the services of this switch are registered
-    // after BMv2's, and only to its own processor, never to the server of
-    // another switch.
-    auto previousProcessor = bm_runtime::processor_;
-    bm_runtime::start_server(this, port);
-    for (int i = 0; i < 500 && !ServerListens(port); i++)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    if (ServerListens(port) && bm_runtime::processor_ != previousProcessor)
-    {
-        GuardThriftServices();
-    }
-    else
-    {
-        NS_LOG_WARN("Switch ID: " << m_p4SwitchId
-                                  << " Thrift server not started in time, so the commands "
-                                     "of the target (e.g. mirroring_add) are not available");
-    }
+    // Not BMv2's bm_runtime::start_server(): for the second switch of a process
+    // it returns before its server has registered the services, and nothing
+    // stops that server
+    ServeThrift(get_runtime_port());
 }
 
 bool

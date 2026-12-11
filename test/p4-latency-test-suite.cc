@@ -1600,8 +1600,8 @@ class LearningControlPlaneRemovalTestCase : public TestCase
 /**
  * The default simulator, which counts the calls on its events from a thread
  * other than the one that created it: a simulator with a clock per thread
- * (Unison for ns-3) has no events for such a thread, as one of BMv2's Thrift
- * server, and crashes.
+ * (Unison for ns-3) has no events for such a thread, as one of a switch's
+ * Thrift server, and crashes.
  */
 class SimulationThreadCheck : public DefaultSimulatorImpl
 {

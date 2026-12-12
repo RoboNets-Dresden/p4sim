@@ -11,7 +11,10 @@
  * through the "psa_switch" service. Switches that start their Thrift servers in
  * several threads at once each serve their own services. The server of a
  * destroyed switch closes its connections and its port, and one that cannot
- * take a client ends the process with a message.
+ * take a client ends the process with a message. A client that stops in the
+ * middle of a call holds up no other switch, and a switch stops its server
+ * also while a client does not read a reply. ThriftAddress chooses the address
+ * that the server listens on.
  */
 
 #include "run-in-child.h"
@@ -30,8 +33,11 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <netinet/in.h>
+#include <poll.h>
+#include <sstream>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <thread>
@@ -272,6 +278,132 @@ class LaterThriftCall
     FILE* m_pipe;         ///< the client's output
     std::string m_output; ///< what it printed so far
 };
+
+/**
+ * A TCP connection to \p address (an IPv4 address) on \p port; -1 if it fails.
+ * A \p receiveBuffer other than 0 is the size of its receive buffer, in bytes.
+ */
+int
+ConnectTcp(const std::string& address, int port, int receiveBuffer = 0)
+{
+    const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(static_cast<uint16_t>(port));
+    if (fd < 0 ||
+        (receiveBuffer > 0 &&
+         setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &receiveBuffer, sizeof(receiveBuffer)) != 0) ||
+        inet_pton(AF_INET, address.c_str(), &to.sin_addr) != 1 ||
+        connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) != 0)
+    {
+        if (fd >= 0)
+        {
+            close(fd);
+        }
+        return -1;
+    }
+    return fd;
+}
+
+/**
+ * The bytes of a call of \p method, which takes no arguments, of the "standard"
+ * Thrift service, as the runtime CLIs send it (TBinaryProtocol through
+ * TMultiplexedProtocol): with \p complete, the whole call; otherwise only its
+ * header, as a client that stops in the middle of the call sends it
+ */
+std::string
+StandardCall(const std::string& method, bool complete)
+{
+    std::string bytes;
+    auto put32 = [&bytes](uint32_t value) {
+        value = htonl(value);
+        bytes.append(reinterpret_cast<const char*>(&value), 4);
+    };
+    const std::string name = "standard:" + method;
+    put32(0x80010001); // version 1, T_CALL
+    put32(static_cast<uint32_t>(name.size()));
+    bytes += name;
+    put32(1); // the sequence number
+    if (complete)
+    {
+        bytes += '\0'; // the arguments: none, T_STOP
+    }
+    return bytes;
+}
+
+/// Whether the server answers a call on \p fd with a reply within \p timeout
+bool
+ReadsReply(int fd, std::chrono::milliseconds timeout)
+{
+    pollfd readable{fd, POLLIN, 0};
+    uint32_t head = 0;
+    return poll(&readable, 1, static_cast<int>(timeout.count())) == 1 &&
+           recv(fd, &head, sizeof(head), MSG_WAITALL) == sizeof(head) &&
+           ntohl(head) == 0x80010002; // version 1, T_REPLY
+}
+
+/**
+ * Waits until a call holds the lock of the Thrift services of the switch with
+ * Thrift port \p port: a call on a new connection then gets no answer within
+ * 500 ms. Returns that connection, whose call waits for the lock, or -1 if the
+ * calls within 10 s got answers.
+ */
+int
+ConnectWhileInCall(int port)
+{
+    const std::string call = StandardCall("bm_get_config_md5", true);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < end)
+    {
+        const int fd = ConnectTcp("127.0.0.1", port);
+        if (fd < 0)
+        {
+            return -1;
+        }
+        pollfd answer{fd, POLLIN, 0};
+        if (send(fd, call.data(), call.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(call.size()) &&
+            poll(&answer, 1, 500) == 0)
+        {
+            return fd;
+        }
+        close(fd);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return -1;
+}
+
+/**
+ * The local addresses that listen on TCP port \p port, in hexadecimal as
+ * /proc/net/tcp and /proc/net/tcp6 write them: 0100007F is 127.0.0.1, eight
+ * or 32 zeros the address of all interfaces
+ */
+std::vector<std::string>
+ListeningAddresses(int port)
+{
+    char suffix[8];
+    std::snprintf(suffix, sizeof(suffix), ":%04X", port);
+    std::vector<std::string> addresses;
+    for (const char* table : {"/proc/net/tcp", "/proc/net/tcp6"})
+    {
+        std::ifstream in(table);
+        std::string line;
+        std::getline(in, line); // the header
+        while (std::getline(in, line))
+        {
+            std::istringstream fields(line);
+            std::string slot;
+            std::string local;
+            std::string remote;
+            std::string state;
+            fields >> slot >> local >> remote >> state;
+            if (state == "0A" && local.size() > 5 && local.substr(local.size() - 5) == suffix)
+            {
+                addresses.push_back(local.substr(0, local.size() - 5)); // LISTEN
+            }
+        }
+    }
+    return addresses;
+}
 
 /// Action data with a single value
 bm::ActionData
@@ -1277,6 +1409,363 @@ class P4ThriftServerFailureTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
+ * Each switch guards its Thrift services with a lock of its own. A client of
+ * switch A sends the header of a call and stops: the call holds A's lock while
+ * it waits for the rest, until another call to A gets no answer. Meanwhile
+ * switch B answers a call and stops its server (as when it is destroyed), each
+ * within 10 s. Then A stops too: it ends the call that waits.
+ */
+class P4ThriftStuckClientTestCase : public P4TestCase
+{
+  public:
+    P4ThriftStuckClientTestCase()
+        : P4TestCase("A Thrift client that stops in the middle of a call holds up no other switch")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
+        Ptr<P4SwitchNetDevice> a = CreateSwitch(json, "");
+        Ptr<P4SwitchNetDevice> b = CreateSwitch(json, "");
+        a->GetCore()->StartThriftServer();
+        b->GetCore()->StartThriftServer();
+
+        const int stuck = ConnectTcp("127.0.0.1", a->GetThriftPort());
+        NS_TEST_ASSERT_MSG_NE(stuck, -1, "Cannot connect to switch A");
+        const std::string header = StandardCall("bm_get_config", false);
+        const bool stuckSent = send(stuck, header.data(), header.size(), MSG_NOSIGNAL) ==
+                               static_cast<ssize_t>(header.size());
+        // A's server reads the header and waits for the rest, under A's lock
+        const int waiting = ConnectWhileInCall(a->GetThriftPort());
+
+        const int client = ConnectTcp("127.0.0.1", b->GetThriftPort());
+        const std::string call = StandardCall("bm_get_config", true);
+        const bool answered = client >= 0 &&
+                              send(client, call.data(), call.size(), MSG_NOSIGNAL) ==
+                                  static_cast<ssize_t>(call.size()) &&
+                              ReadsReply(client, std::chrono::seconds(10));
+        std::future<void> stopB =
+            std::async(std::launch::async, [core = b->GetCore()]() { core->StopThriftServices(); });
+        const bool stopped = stopB.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+
+        a->GetCore()->StopThriftServices(); // ends the call that waits
+        stopB.wait();
+        for (int fd : {client, waiting, stuck})
+        {
+            if (fd >= 0)
+            {
+                close(fd);
+            }
+        }
+        NS_TEST_EXPECT_MSG_EQ(stuckSent, true, "Cannot send to switch A");
+        NS_TEST_EXPECT_MSG_NE(waiting, -1, "The call of A's client never held A's lock");
+        NS_TEST_EXPECT_MSG_EQ(answered, true, "Switch B did not answer while A's client waited");
+        NS_TEST_EXPECT_MSG_EQ(stopped, true, "Switch B did not stop while A's client waited");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * A client sends a whole call and does not read the reply: the call holds the
+ * lock of the switch's Thrift services while it writes the reply, which here
+ * (bm_get_config of a program padded to 16 MiB) does not fit into the buffers
+ * of the two sockets. The switch still stops its server within 10 s: it shuts
+ * down the connection of the call (StopThriftServices()).
+ */
+class P4ThriftUnreadReplyTestCase : public P4TestCase
+{
+  public:
+    P4ThriftUnreadReplyTestCase()
+        : P4TestCase("A switch stops its Thrift server while a client does not read a reply")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        std::ifstream program(CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json"));
+        std::ostringstream text;
+        text << program.rdbuf();
+        const std::string json = CreateTempDirFilename("padded_v1model.json");
+        const size_t padding = 16 << 20;
+        std::ofstream(json) << text.str() << std::string(padding, ' ');
+        Ptr<P4SwitchNetDevice> sw = CreateSwitch(json, "");
+        P4SwitchCore* core = sw->GetCore();
+        NS_TEST_ASSERT_MSG_GT(core->get_config().size(),
+                              padding,
+                              "The switch did not keep the padded program");
+        core->StartThriftServer();
+
+        const int reader = ConnectTcp("127.0.0.1", sw->GetThriftPort(), 4096);
+        NS_TEST_ASSERT_MSG_NE(reader, -1, "Cannot connect to the switch");
+        const std::string call = StandardCall("bm_get_config", true);
+        const bool sent = send(reader, call.data(), call.size(), MSG_NOSIGNAL) ==
+                          static_cast<ssize_t>(call.size());
+        // The server writes the reply until the buffers are full, under the lock
+        const int waiting = ConnectWhileInCall(sw->GetThriftPort());
+        std::future<void> stop =
+            std::async(std::launch::async, [core]() { core->StopThriftServices(); });
+        const bool stopped = stop.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+        close(reader); // otherwise the write of a server that waits never ends
+        stop.wait();
+        if (waiting >= 0)
+        {
+            close(waiting);
+        }
+        NS_TEST_EXPECT_MSG_EQ(sent, true, "Cannot send the call");
+        NS_TEST_EXPECT_MSG_NE(waiting, -1, "The call never held the lock of the switch");
+        NS_TEST_EXPECT_MSG_EQ(stopped, true, "The switch did not stop while the reply was unread");
+    }
+};
+
+/**
+ * Hold the service lock in place of a running call. Let the server buffer a
+ * reset, then reproduce the interval in StopThriftServices() after it sets
+ * stopping but before it takes the service lock and clears live.
+ */
+class P4ThriftQueuedCallTestCase : public P4TestCase
+{
+  public:
+    P4ThriftQueuedCallTestCase()
+        : P4TestCase("A queued Thrift reset cannot clear tables while the switch stops")
+    {
+    }
+
+  private:
+    // The complete call fits in one loopback write. Wait for the server to
+    // drain its receive queue while the service lock is still held.
+    static bool Buffered(int fd, int port)
+    {
+        sockaddr_in client{};
+        socklen_t size = sizeof(client);
+        if (getsockname(fd, reinterpret_cast<sockaddr*>(&client), &size) != 0)
+        {
+            return false;
+        }
+        char endpoints[64];
+        std::snprintf(endpoints,
+                      sizeof(endpoints),
+                      "0100007F:%04X 0100007F:%04X 01 00000000:00000000",
+                      port,
+                      ntohs(client.sin_port));
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < end)
+        {
+            std::ifstream in("/proc/net/tcp");
+            std::string line;
+            while (std::getline(in, line))
+            {
+                if (line.find(endpoints) != std::string::npos)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        Ptr<Node> node = CreateObject<Node>();
+        Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+        sw->SetAttribute(
+            "JsonPath",
+            StringValue(CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json")));
+        sw->SetAttribute(
+            "FlowTablePath",
+            StringValue(CreateDataDirFilename("p4src/simple_v1model/flowtable_0.txt")));
+        sw->SetAttribute("ThriftAddress", StringValue("127.0.0.1"));
+        sw->SetAttribute("BmLogLevel", StringValue("off"));
+        node->AddDevice(sw);
+        sw->Initialize();
+        P4Controller controller;
+        controller.RegisterSwitch(sw);
+        const std::string table = "MyIngress.ipv4_nhop";
+        NS_TEST_ASSERT_MSG_EQ(controller.GetTableEntryCount(0, table), 2, "Flow table not loaded");
+        auto core = sw->GetCore();
+        core->StartThriftServer();
+        const int port = sw->GetThriftPort();
+        const int fd = ConnectTcp("127.0.0.1", port);
+        NS_TEST_ASSERT_MSG_NE(fd, -1, "Cannot connect to switch");
+        const std::string reset = StandardCall("bm_reset_state", true);
+        auto& guard = *core->m_thriftGuard;
+        bool buffered;
+        {
+            std::lock_guard<std::mutex> service(guard.mutex);
+            buffered = send(fd, reset.data(), reset.size(), MSG_NOSIGNAL) ==
+                           static_cast<ssize_t>(reset.size()) &&
+                       Buffered(fd, port);
+            std::lock_guard<std::mutex> sockets(guard.socketMutex);
+            guard.stopping = true;
+        }
+        // Give the queued call the lock before StopThriftServices() can take it.
+        pollfd answer{fd, POLLIN, 0};
+        char byte;
+        const bool closed = poll(&answer, 1, 10000) == 1 && recv(fd, &byte, 1, 0) == 0;
+        close(fd);
+        core->StopThriftServices();
+        NS_TEST_EXPECT_MSG_EQ(buffered, true, "The server did not buffer the reset");
+        NS_TEST_EXPECT_MSG_EQ(controller.GetTableEntryCount(0, table), 2, "Queued reset ran");
+        NS_TEST_EXPECT_MSG_EQ(closed, true, "The connection did not end without a reply");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * ThriftAddress: by default the Thrift server listens on all addresses, as
+ * BMv2's does; with 127.0.0.2 (which the loopback interface has on Linux), on
+ * that address alone. The runtime CLI that loads the flow table (FlowTableLoader
+ * Cli) connects to the address of its switch: both switches hold the two
+ * entries. A client of localhost reaches the first switch, not the second.
+ */
+class P4ThriftAddressTestCase : public P4TestCase
+{
+  public:
+    P4ThriftAddressTestCase()
+        : P4TestCase("ThriftAddress: the Thrift server listens on all addresses or on the given "
+                     "one, where the runtime CLI of the switch connects")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
+        const std::string flowTable = CreateTempDirFilename("flowtable_address.txt");
+        std::ofstream(flowTable) << "table_add t_lpm forward 10.0.0.0/8 => 1\n"
+                                    "table_add t_lpm forward 10.1.0.0/16 => 2\n";
+        auto create = [&](const std::string& address) {
+            Ptr<Node> node = CreateObject<Node>();
+            Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+            sw->SetAttribute("JsonPath", StringValue(json));
+            sw->SetAttribute("FlowTablePath", StringValue(flowTable));
+            sw->SetAttribute("FlowTableLoader", StringValue("Cli"));
+            sw->SetAttribute("ThriftAddress", StringValue(address));
+            sw->SetAttribute("BmLogLevel", StringValue("off"));
+            node->AddDevice(sw);
+            sw->Initialize();
+            return sw;
+        };
+        Ptr<P4SwitchNetDevice> all = create("");
+        Ptr<P4SwitchNetDevice> given = create("127.0.0.2");
+
+        std::vector<std::string> addresses = ListeningAddresses(all->GetThriftPort());
+        NS_TEST_EXPECT_MSG_EQ(addresses.size(), 1, "The default server listens on one socket");
+        NS_TEST_EXPECT_MSG_EQ(
+            (!addresses.empty() && addresses[0].find_first_not_of('0') == std::string::npos),
+            true,
+            "The default server does not listen on all addresses");
+        addresses = ListeningAddresses(given->GetThriftPort());
+        NS_TEST_EXPECT_MSG_EQ(addresses.size(), 1, "The server listens on one socket");
+        NS_TEST_EXPECT_MSG_EQ((addresses.empty() ? std::string() : addresses[0]),
+                              "0200007F",
+                              "The server does not listen on 127.0.0.2 alone");
+        for (const auto& sw : {all, given})
+        {
+            size_t entries = 0;
+            sw->GetCore()->mt_get_num_entries(0, "MyIngress.t_lpm", &entries);
+            NS_TEST_EXPECT_MSG_EQ(entries, 2, "The CLI did not load the flow table");
+        }
+        NS_TEST_EXPECT_MSG_EQ(CallThrift("simple_switch_CLI", all->GetThriftPort(), "standard"),
+                              "ok\n",
+                              "A client of localhost should reach the default server");
+        NS_TEST_EXPECT_MSG_EQ(CallThrift("simple_switch_CLI", given->GetThriftPort(), "standard"),
+                              "cannot connect\n",
+                              "A client of localhost reached the server on 127.0.0.2");
+    }
+};
+
+/// The first CLI starts the server with the address set after initialization.
+class P4ThriftLateAddressTestCase : public P4TestCase
+{
+  public:
+    P4ThriftLateAddressTestCase()
+        : P4TestCase("ThriftAddress set after initialization reaches the server and CLI")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        auto sw =
+            CreateSwitch(CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json"), "");
+        NS_TEST_ASSERT_MSG_EQ(sw->GetCore()->IsThriftServerStarted(),
+                              false,
+                              "Server already started");
+        sw->SetAttribute("ThriftAddress", StringValue("127.0.0.2"));
+        StringValue address;
+        sw->GetAttribute("ThriftAddress", address);
+        NS_TEST_EXPECT_MSG_EQ(address.Get(), "127.0.0.2", "Wrong ThriftAddress read back");
+
+        const auto file = CreateDataDirFilename("p4src/simple_v1model/flowtable_0.txt");
+        NS_TEST_EXPECT_MSG_EQ(sw->GetCore()->ExecuteCliCommands(file), 0, "CLI failed");
+        const auto addresses = ListeningAddresses(sw->GetThriftPort());
+        NS_TEST_ASSERT_MSG_EQ(addresses.size(), 1, "Expected a single listening socket");
+        NS_TEST_EXPECT_MSG_EQ((addresses.empty() ? std::string() : addresses.front()),
+                              "0200007F",
+                              "Expected 127.0.0.2 alone");
+        size_t entries = 0;
+        sw->GetCore()->mt_get_num_entries(0, "MyIngress.ipv4_nhop", &entries);
+        NS_TEST_EXPECT_MSG_EQ(entries, 2, "The CLI did not load the flow table");
+    }
+};
+
+/// Both the attribute and the core reject a change after the server starts.
+class P4ThriftAddressChangeTestCase : public P4TestCase
+{
+  public:
+    P4ThriftAddressChangeTestCase()
+        : P4TestCase("Only the same ThriftAddress is allowed after server startup")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const auto json = CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json");
+        for (bool attribute : {true, false})
+        {
+            const auto result = p4sim_test::RunInChild([json, attribute]() {
+                Simulator::Destroy();
+                auto sw = CreateSwitch(json, "");
+                sw->GetCore()->StartThriftServer();
+                auto set = [&](const std::string& address) {
+                    if (attribute)
+                    {
+                        sw->SetAttribute("ThriftAddress", StringValue(address));
+                    }
+                    else
+                    {
+                        sw->GetCore()->SetThriftAddress(address);
+                    }
+                };
+                set("");
+                std::cout << "Same address accepted" << std::endl;
+                set("127.0.0.1");
+            });
+            const char* path = attribute ? "ThriftAddress" : "SetThriftAddress";
+            NS_TEST_EXPECT_MSG_NE(result.output.find("Same address accepted"),
+                                  std::string::npos,
+                                  path << " rejected the same address: " << result.output);
+            NS_TEST_EXPECT_MSG_EQ(result.aborted, true, path << " allowed an address change");
+            NS_TEST_EXPECT_MSG_NE(
+                result.output.find("cannot change ThriftAddress after the Thrift server starts"),
+                std::string::npos,
+                path << " unexpected message: " << result.output);
+        }
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * P4Controller tests.
  */
 class P4ControllerTestSuite : public TestSuite
@@ -1327,6 +1816,12 @@ class P4ControllerTestSuite : public TestSuite
                                                         "p4src/simple_psa/simple_psa.json"),
                     P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftServerFailureTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftStuckClientTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftUnreadReplyTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftQueuedCallTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftAddressTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftLateAddressTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftAddressChangeTestCase, P4SIM_TEST_QUICK);
     }
 };
 

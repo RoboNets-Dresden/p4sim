@@ -180,7 +180,11 @@ Scope and Limitations
   ``StartThriftServer`` or with the first runtime CLI that runs on the switch.
   Use the runtime CLIs before and after the simulation, and ``P4Controller``
   during it.  The server stops with its switch: it closes its connections
-  and its port.
+  and its port.  It listens on all addresses, as BMv2's does, and takes calls
+  without authentication; ``ThriftAddress`` ``127.0.0.1`` keeps it to the
+  machine.  Give ``ThriftAddress`` an IP address: for a host name, the server
+  listens on one of its addresses only (an IPv6 one first).  Set the address
+  before the server starts.  Changing it afterwards ends the simulation.
 * A parallel simulator (|ns3|'s MPI simulators, or the multithreaded simulator
   of Unison for |ns3|) keeps its systems in step only through point-to-point
   links.  A switched-Ethernet link between nodes of two systems stops the
@@ -350,6 +354,9 @@ Attributes of ``ns3::P4SwitchNetDevice``:
    * - ``ThriftPort``
      - 0
      - Thrift port of the runtime CLI (the server starts with ``StartThriftServer`` or the first CLI that runs on the switch); 0 picks the first free port
+   * - ``ThriftAddress``
+     - empty
+     - IP address that the Thrift server listens on, such as ``127.0.0.1`` for this machine alone; empty means all addresses, as BMv2's ``simple_switch``; a host name gives one of its addresses only. Set it before the server starts. Changing it afterwards ends the simulation.
    * - ``EnableSwap``
      - false
      - Swapping the P4 program at run time; the swap waits until the switch holds no packet, also none in the output queues of a PNA NIC

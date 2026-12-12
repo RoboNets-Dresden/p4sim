@@ -77,7 +77,8 @@ anything. Each switch with its switched-Ethernet hosts becomes a system, and so
 does each node of a network of P4 point-to-point links. The more systems and the
 longer the delays between them, the less the threads wait for each other; a
 network of one system gains nothing. Callbacks that a `P4Controller` gets from
-switches of different systems run in different threads at once.
+switches of different systems run in different threads at once; one that
+changes a switch of another system acts as a runtime call (below).
 
 `P4MtpHelper::Partition(minLookahead, P4MtpHelper::P2P_AND_ETHERNET_LINKS)` lets
 a switched-Ethernet link with a delay (of at least `minLookahead`) connect two
@@ -98,14 +99,19 @@ a controller of your own) runs in a thread of the switch's Thrift server, for wh
 Unison has no clock and no events. With Unison's multithreaded or hybrid
 simulator (`P4SwitchCore::HasThreadClocks()`), `get_time_elapsed` and
 `get_time_since_epoch` there report the time at which the switch last read the
-clock: for the commands of `ExecuteCliCommands()`, and a flow table that the CLI
-loads, the time of the event that runs them; with any other simulator, they
-read the simulation clock as before. With any simulator, a runtime call uses no
+clock. `ExecuteCliCommands()` samples the event time before running the CLI,
+including when loading a flow table. If an event of another system runs the
+CLI, the switch keeps its last sample and the commands read that time.
+With any other simulator, they read the simulation clock as before.
+With any simulator, a runtime call uses no
 simulator event: a learning table forgets the entries that it removes at once,
 and erases them and cancels their aging at its next event, in the simulation.
 A swap asked for in a runtime call takes place in the simulation, at the
 next packet event of the switch, as always; the switches start their Thrift
-servers one at a time.
+servers one at a time. With Unison's simulators, an event of one system that
+changes a switch of another system through the runtime API, such as a
+`P4Controller` callback, runs in the thread of its own system: it acts as a
+runtime call too (`P4SwitchCore::IsOutsideOwnEvents()`).
 
 ns-3's MPI simulators run the systems in several processes (ranks), on one
 machine or several. In an ns-3 configured with `--enable-mpi`
@@ -310,6 +316,17 @@ flow table (`P4SwitchCore::StartThriftServer()`, `IsThriftServerStarted()`).
 A switch reserves its port at start-up, but its server binds the port only when
 it starts; if a program other than P4sim takes the port meanwhile, the server cannot
 bind it and the simulation ends with a message. `StartThriftServer` closes that gap.
+The server listens on all addresses, as BMv2's does, and takes calls without
+authentication: `ThriftAddress` `127.0.0.1` keeps it to this machine, and the
+CLI that the switch runs connects to that address. Give an IP address: for a
+host name, Thrift listens on one of its addresses only (an IPv6 one first), so
+`localhost` may mean `::1` alone, where a client of `127.0.0.1` cannot connect.
+Set `ThriftAddress` before the server starts. You can still set it after device
+initialization if the server has yet to start. Once it starts, setting a
+different address ends the simulation. Setting the same address again is safe.
+Each switch guards its services with a lock of its own, so a client that stops
+in the middle of a call, or does not read the reply, holds up only its own
+switch, until the switch stops its server and with it that call.
 
 ## Queue schedulers
 

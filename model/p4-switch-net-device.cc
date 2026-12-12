@@ -186,6 +186,19 @@ P4SwitchNetDevice::GetTypeId()
                           MakeUintegerAccessor(&P4SwitchNetDevice::m_thriftPort),
                           MakeUintegerChecker<uint16_t>())
 
+            .AddAttribute("ThriftAddress",
+                          "Address that the Thrift server of the switch listens on: an IPv4 "
+                          "or IPv6 address or a host name, such as 127.0.0.1 for this machine "
+                          "alone. Empty (the default): all addresses, as BMv2's simple_switch. "
+                          "For a host name the server listens on one of its addresses only "
+                          "(an IPv6 one first), so prefer an IP address. The runtime CLI that "
+                          "the switch runs connects to it. Set it before the server starts. "
+                          "Changing it after startup ends the simulation.",
+                          StringValue(""),
+                          MakeStringAccessor(&P4SwitchNetDevice::SetThriftAddress,
+                                             &P4SwitchNetDevice::GetThriftAddress),
+                          MakeStringChecker())
+
             .AddAttribute("InputBufferSizeLow",
                           "Capacity of the input buffer for the packets received on the "
                           "ports, in packets (PSA: for all packets that enter the ingress).",
@@ -1412,6 +1425,7 @@ P4SwitchNetDevice::ConfigureCore(P4SwitchCore& core) const
 {
     core.SetBmLogLevel(m_bmLogLevel);
     core.SetThriftPort(m_thriftPort);
+    core.SetThriftAddress(m_thriftAddress);
     core.SetFlowTableLoader(m_flowTableLoader);
     core.SetPipelineDelay(m_pipelineDelay);
     core.SetTransferBufferSize(m_transferBufferSize);
@@ -1449,6 +1463,22 @@ P4SwitchNetDevice::ConfigureCore(P4SwitchCore& core) const
         }
         core.SetLearningTable(config);
     }
+}
+
+void
+P4SwitchNetDevice::SetThriftAddress(const std::string& address)
+{
+    if (auto core = GetCore())
+    {
+        core->SetThriftAddress(address);
+    }
+    m_thriftAddress = address;
+}
+
+std::string
+P4SwitchNetDevice::GetThriftAddress() const
+{
+    return m_thriftAddress;
 }
 
 int

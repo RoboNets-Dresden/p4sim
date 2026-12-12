@@ -26,6 +26,7 @@
 #undef LOG_DEBUG
 
 #include "ns3/log.h"
+#include "ns3/node-list.h"
 #include "ns3/node.h"
 #include "ns3/p4-flow-table-loader.h"
 #include "ns3/p4-switch-core.h"
@@ -579,6 +580,10 @@ P4SwitchCore::P4SwitchCore(P4SwitchNetDevice* netDevice,
     static int switch_id = 1;
     m_p4SwitchId = switch_id++;
     m_threadClocks = SimulatorHasThreadClocks();
+    if (netDevice != nullptr && netDevice->GetNode() != nullptr)
+    {
+        m_nodeId = netDevice->GetNode()->GetId();
+    }
     // With a clock per thread: what the runtime calls read until the switch
     // reads the clock again
     SimulationNow();
@@ -632,10 +637,12 @@ P4SwitchCore::swap_configs()
         return bm::SwitchWContexts::swap_configs();
     }
     m_swapPending = true;
-    // A runtime call runs outside the simulation: then the simulation swaps at
-    // the next packet event of this switch. Any other caller is an event of the
-    // simulation, which a parallel simulator may run in any of its threads.
-    if (GetRuntimeCallSwitch() == nullptr)
+    // A runtime call runs outside the simulation, and with a clock per thread
+    // an event of another system in another thread: then the simulation swaps
+    // at the next packet event of this switch. Any other caller is an event of
+    // the system of this switch, which a parallel simulator may run in any of
+    // its threads.
+    if (!IsOutsideOwnEvents())
     {
         TrySwap();
     }
@@ -1112,6 +1119,8 @@ P4SwitchCore::GetLearningTable() const
 void
 P4SwitchCore::WarnOnce(const std::string& message)
 {
+    // reset_state() warns in a runtime call, while the simulation may warn too
+    std::lock_guard<std::mutex> lock(m_warningsMutex);
     if (m_warnings.insert(message).second)
     {
         std::cerr << "P4sim warning: switch " << m_p4SwitchId << ": " << message << std::endl;
@@ -1810,6 +1819,23 @@ P4SwitchCore::GetThriftPort() const
     return m_thriftPort;
 }
 
+void
+P4SwitchCore::SetThriftAddress(const std::string& address)
+{
+    // The runtime CLI gets it on its command line (ExecuteCliCommands())
+    NS_ABORT_MSG_IF(std::any_of(address.begin(),
+                                address.end(),
+                                [](unsigned char c) {
+                                    return !std::isalnum(c) && c != '.' && c != ':' && c != '-';
+                                }),
+                    "Switch ID " << m_p4SwitchId << ": invalid ThriftAddress '" << address
+                                 << "' (expected an IP address or a host name)");
+    NS_ABORT_MSG_IF(m_thriftServerStarted && address != m_thriftAddress,
+                    "Switch ID " << m_p4SwitchId
+                                 << ": cannot change ThriftAddress after the Thrift server starts");
+    m_thriftAddress = address;
+}
+
 int
 P4SwitchCore::InitFromCommandLineOptions(int argc, char* argv[])
 {
@@ -2056,9 +2082,13 @@ P4SwitchCore::RunCli(const std::string& commandsFile,
     // in blocks, so such a byte would end it before the commands above run
     std::string cmd = "PYTHONIOENCODING=utf-8:surrogateescape " + m_thriftCommand +
                       " --thrift-port " + std::to_string(port);
+    if (!m_thriftAddress.empty())
+    {
+        cmd += " --thrift-ip " + m_thriftAddress; // otherwise the CLI connects to localhost
+    }
     NS_LOG_DEBUG("Executing CLI command: " << cmd);
-    // The commands run in runtime calls, which with a clock per thread read the
-    // time of this event
+    // With a clock per thread, sample this event's time for the CLI unless
+    // another system runs it. In that case the CLI reads the last sample.
     SimulationNow();
     std::string output = RunWithInput(cmd, fd);
     close(fd);
@@ -2078,7 +2108,7 @@ P4SwitchCore::SimulationNow()
     {
         return Simulator::Now();
     }
-    if (GetRuntimeCallSwitch() != nullptr)
+    if (IsOutsideOwnEvents())
     {
         return TimeStep(m_clock.load(std::memory_order_relaxed));
     }
@@ -2091,6 +2121,32 @@ bool
 P4SwitchCore::HasThreadClocks() const
 {
     return m_threadClocks;
+}
+
+bool
+P4SwitchCore::IsOutsideOwnEvents() const
+{
+    if (GetRuntimeCallSwitch() != nullptr)
+    {
+        return true;
+    }
+    if (!m_threadClocks)
+    {
+        return false;
+    }
+    // An event of a node of another system runs in another thread. An event
+    // without a node runs while the threads of the systems wait.
+    const uint32_t context = Simulator::GetContext();
+    if (context == m_nodeId)
+    {
+        return false; // an event of the switch itself, the usual caller
+    }
+    Ptr<Node> node = m_switchNetDevice ? m_switchNetDevice->GetNode() : nullptr;
+    if (context == Simulator::NO_CONTEXT || !node || context >= NodeList::GetNNodes())
+    {
+        return false;
+    }
+    return NodeList::GetNode(context)->GetSystemId() != node->GetSystemId();
 }
 
 Ptr<Packet>

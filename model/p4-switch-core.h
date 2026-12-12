@@ -15,6 +15,7 @@
 #include "ns3/p4-learning-table.h"
 #include "ns3/p4-queue-scheduler.h"
 #include "ns3/p4-switch-net-device.h"
+#include "ns3/simulator.h"
 #include "ns3/target-profile.h"
 
 #include <atomic>
@@ -51,6 +52,9 @@ class TServer;
 } // namespace apache
 
 class P4RuntimeCallTestCase;
+class P4OtherSystemCallTestCase;
+class P4ThriftQueuedCallTestCase;
+class P4WarnOnceThreadsTestCase;
 
 namespace ns3
 {
@@ -194,16 +198,36 @@ class P4SwitchCore : public bm::Switch
     int GetThriftPort() const;
 
     /**
+     * @brief Choose the address that the Thrift server listens on, before it starts
+     * @param address an IPv4 or IPv6 address or a host name, such as 127.0.0.1
+     *        for this machine alone; empty (the default) for all addresses, as
+     *        BMv2's simple_switch does
+     *
+     * The runtime CLI that the switch runs (ExecuteCliCommands()) connects to
+     * this address. For a host name, Thrift listens on one of its addresses only
+     * (an IPv6 one first): "localhost" may give ::1 alone, so prefer an IP
+     * address. An address with other characters than letters, digits, '.', ':'
+     * and '-' ends the simulation. Once the server starts, setting a different
+     * address ends the simulation. Setting the same address again is allowed.
+     */
+    void SetThriftAddress(const std::string& address);
+
+    /**
      * @brief Stop the Thrift server of this switch; call it before the switch is
      *        destroyed (P4SwitchNetDevice::DoDispose() does), not in a runtime call
      *
-     * The server takes no client any more, a call that runs now finishes first,
-     * and a call that arrives meanwhile is answered with an error ("...
-     * destroyed"). Then the server closes its port and its connections, and its
-     * threads end: a runtime CLI that comes later cannot connect, and never
-     * reaches the freed switch. The switch does not serve again:
-     * StartThriftServer() does nothing afterwards, also if the server had not
-     * started.
+     * The server takes no client any more and interrupts the reads of its
+     * connections; the connection of a call that runs now is shut down, also if
+     * the call waits for its client to send the rest or to read the reply, and
+     * the call ends first. Once the switch marks its services as stopping,
+     * a call still waiting for the service lock cannot run, even if fully
+     * buffered. Its connection ends or it gets a "destroyed" error. The server
+     * closes its port and its connections, and its threads end: a runtime CLI
+     * that comes later cannot connect, and never reaches the freed switch. The
+     * switch does not serve again: StartThriftServer() does nothing afterwards,
+     * also if the server had not started. Each switch guards its services with
+     * a lock of its own: a client of another switch, also one that stops in the
+     * middle of a call, holds up neither the calls of this switch nor its stop.
      */
     void StopThriftServices();
 
@@ -446,9 +470,11 @@ class P4SwitchCore : public bm::Switch
      * The switch reads the simulation clock through this function. A runtime
      * call runs outside the simulation (GetRuntimeCallSwitch()). A simulator with
      * a clock per thread (HasThreadClocks()) has none for it: then it gets the
-     * time at which the switch last read the clock, for the commands of
-     * ExecuteCliCommands() the time of the event that runs them. Any other
-     * simulator has one clock, which the runtime call reads.
+     * time at which the switch last read the clock. ExecuteCliCommands()
+     * samples the clock before running the CLI. An event of another system
+     * (IsOutsideOwnEvents()) reads the last sample without updating it, even
+     * when it runs the CLI. With any other simulator, runtime calls read the
+     * single simulation clock.
      *
      * @return the simulation time
      */
@@ -482,6 +508,24 @@ class P4SwitchCore : public bm::Switch
      * @return the switch, or nullptr outside a runtime call
      */
     static P4SwitchCore* GetRuntimeCallSwitch();
+
+    /**
+     * @brief Whether the caller runs outside the events of this switch's system
+     *
+     * True in a runtime call (GetRuntimeCallSwitch()). With a simulator that has
+     * a clock per thread (HasThreadClocks()), also in an event of a node of
+     * another system, such as a P4Controller callback that a switch of another
+     * system raised: that event runs in another thread, and may neither
+     * schedule nor cancel the events of this switch. Such a caller changes the
+     * switch as a runtime call does: the learning table erases the entries
+     * it forgets at its next event, a swap takes place at the next packet
+     * event of the switch, and SimulationNow() gives the time at which the
+     * switch last read its clock. With any other simulator, only a runtime call
+     * is outside.
+     *
+     * @return whether the caller runs outside the events of this switch's system
+     */
+    bool IsOutsideOwnEvents() const;
 
     // === override ===
     /**
@@ -526,8 +570,9 @@ class P4SwitchCore : public bm::Switch
      * and the frames that arrive wait; after the swap they enter the pipeline in
      * their order, with the new program. simple_switch also takes no new packet
      * during a swap. A swap asked for in a runtime call, outside the simulation
-     * (GetRuntimeCallSwitch()), takes place in the simulation, at the next packet
-     * event of the switch.
+     * (GetRuntimeCallSwitch()), or in an event of another system that runs in
+     * another thread (IsOutsideOwnEvents()), takes place in the simulation, at
+     * the next packet event of the switch.
      *
      * @return SUCCESS if the swap is done or waits, otherwise the BMv2 error
      *         (CONFIG_SWAP_DISABLED, NO_ONGOING_SWAP)
@@ -756,7 +801,8 @@ class P4SwitchCore : public bm::Switch
      */
     virtual bool HoldsQueuedFrames() const;
 
-    /// Print a warning on stderr, once per switch and text
+    /// Print a warning on stderr, once per switch and text; also from a runtime
+    /// call, while the simulation runs
     void WarnOnce(const std::string& message);
 
     /// A field of the PHV, found by its name once per program: the index of its
@@ -1055,8 +1101,13 @@ class P4SwitchCore : public bm::Switch
     std::unordered_map<std::string, int> m_addressMap;
 
   private:
-    /// Puts its switch into the mode of a simulator with a clock per thread
+    /// Put their switch into the mode of a simulator with a clock per thread
     friend class ::P4RuntimeCallTestCase;
+    friend class ::P4OtherSystemCallTestCase;
+    /// Holds the service lock while a write queues and the switch starts stopping
+    friend class ::P4ThriftQueuedCallTestCase;
+    /// Calls WarnOnce() from several threads
+    friend class ::P4WarnOnceThreadsTestCase;
 
     /// Look up the scheduler's input and output fields in the loaded program;
     /// end the simulation if one is missing
@@ -1100,6 +1151,7 @@ class P4SwitchCore : public bm::Switch
     int m_thriftPort{0};                //!< Thrift port of the switch (allocated at init)
     bool m_thriftServerStarted{false};  //!< StartThriftServer() started the Thrift server
     uint16_t m_requestedThriftPort{0};  //!< Requested Thrift port, 0 = automatic
+    std::string m_thriftAddress;        //!< see SetThriftAddress(); empty = all addresses
     std::string m_bmLogLevel{"off"};    //!< BMv2 log level
     size_t m_nbQueuesPerPort{0};        //!< Priorities per port (InitQueueScheduler())
     size_t m_queueBufferSize{0};        //!< QueueBufferSize: capacity of an output queue
@@ -1108,6 +1160,7 @@ class P4SwitchCore : public bm::Switch
     uint64_t m_startTimestamp;          //!< Start time of the switch
     std::atomic<int64_t> m_clock{0};    //!< SimulationNow() last read, in time steps
     bool m_threadClocks{false};         //!< the simulator has a clock per thread
+    uint32_t m_nodeId{Simulator::NO_CONTEXT}; //!< ID of the switch's node, if it has one
     bm::TargetParserBasic* m_argParser; //!< Structure of parsers
     std::unique_ptr<MirroringSessions> m_mirroringSessions; //!< Mirroring sessions
 
@@ -1126,7 +1179,21 @@ class P4SwitchCore : public bm::Switch
      */
     void ServeThrift(int port);
 
-    uint64_t m_thriftId{0}; //!< ID of this switch's Thrift services; 0 = none
+    /// Shared by the switch and its service processors (see StopThriftServices())
+    struct ThriftGuard
+    {
+        std::mutex mutex; ///< held while a call runs, and while the switch stops its services
+        bool live{true};  ///< the switch runs calls (under mutex)
+        /// For the two below. Taken alone, or by a call under mutex; never the
+        /// other way round.
+        std::mutex socketMutex;
+        int callSocket{-1};   ///< the socket of the call that runs now, or -1
+        bool stopping{false}; ///< StopThriftServices() has begun
+    };
+    class GuardedProcessor; //!< runs a call of a Thrift service while its switch is alive
+    /// Held while a call of a Thrift service of this switch runs; shared with
+    /// the processors of the services (GuardThriftServices()). Null before.
+    std::shared_ptr<ThriftGuard> m_thriftGuard;
     /// The services of the Thrift server, by name (AddThriftService())
     std::shared_ptr<apache::thrift::TMultiplexedProcessor> m_thriftProcessor;
     std::shared_ptr<apache::thrift::server::TServer> m_thriftServer; //!< see ServeThrift()
@@ -1306,6 +1373,7 @@ class P4SwitchCore : public bm::Switch
     std::unordered_map<uint32_t, EgressBooking> m_egressBookings; //!< per port
     uint64_t m_egressBusyDrops{0};                                //!< see GetEgressBusyDrops()
     std::set<std::string> m_warnings;                    //!< printed by WarnOnce()
+    std::mutex m_warningsMutex; //!< guards m_warnings: a runtime call may warn (reset_state())
     std::unique_ptr<P4LearningTable> m_learningTable;    //!< see SetLearningTable()
 
     /// @return the lock of the learning table (P4LearningTable::LockControlPlane()),

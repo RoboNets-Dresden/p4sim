@@ -222,7 +222,7 @@ P4LearningTable::MarkForgotten(Entry& entry)
 void
 P4LearningTable::Sweep()
 {
-    if (m_nForgotten == 0 || P4SwitchCore::GetRuntimeCallSwitch() != nullptr)
+    if (m_nForgotten == 0 || m_core.IsOutsideOwnEvents())
     {
         return;
     }

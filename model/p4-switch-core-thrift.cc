@@ -156,19 +156,6 @@ class ServerStart : public apache::thrift::server::TServerEventHandler
 
 } // namespace
 
-/// The guard of the Thrift services of a switch, which the switch shares with
-/// the processors of its services
-struct P4SwitchCore::ThriftGuard
-{
-    std::mutex mutex; ///< held while a call runs, and while the switch stops its services
-    bool live{true};  ///< the switch runs calls (under mutex)
-    /// For the two below. Taken alone, or by a call under mutex; never the
-    /// other way round.
-    std::mutex socketMutex;
-    int callSocket{-1};   ///< the socket of the call that runs now, or -1
-    bool stopping{false}; ///< StopThriftServices() has begun
-};
-
 /// A Thrift processor that runs a call only while its switch is alive
 class P4SwitchCore::GuardedProcessor : public apache::thrift::TProcessor
 {
@@ -197,13 +184,17 @@ class P4SwitchCore::GuardedProcessor : public apache::thrift::TProcessor
             return ReplyDestroyed(in, out);
         }
         CallSocketScope connection(*m_guard, SocketOf(*out));
+        if (!connection.Admitted())
+        {
+            return false;
+        }
         RuntimeCallScope call(m_core);
         return m_processor->process(in, out, connectionContext);
     }
 
   private:
     /// Makes the socket of a call known to StopThriftServices() while the call
-    /// runs; shuts it down at once if the switch stops already
+    /// runs. A call still waiting when the switch starts stopping cannot run.
     class CallSocketScope
     {
       public:
@@ -211,11 +202,16 @@ class P4SwitchCore::GuardedProcessor : public apache::thrift::TProcessor
             : m_guard(guard)
         {
             std::lock_guard<std::mutex> lock(m_guard.socketMutex);
-            m_guard.callSocket = fd;
-            if (m_guard.stopping && fd >= 0)
+            m_admitted = !m_guard.stopping;
+            if (m_admitted)
             {
-                ::shutdown(fd, SHUT_RDWR);
+                m_guard.callSocket = fd;
             }
+        }
+
+        bool Admitted() const
+        {
+            return m_admitted;
         }
 
         ~CallSocketScope()
@@ -229,6 +225,7 @@ class P4SwitchCore::GuardedProcessor : public apache::thrift::TProcessor
 
       private:
         ThriftGuard& m_guard; ///< the guard of the switch
+        bool m_admitted;      ///< the call may run
     };
 
     /// The socket of the connection that \p out writes to, as the server

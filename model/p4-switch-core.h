@@ -53,6 +53,7 @@ class TServer;
 
 class P4RuntimeCallTestCase;
 class P4OtherSystemCallTestCase;
+class P4ThriftQueuedCallTestCase;
 class P4WarnOnceThreadsTestCase;
 
 namespace ns3
@@ -217,8 +218,9 @@ class P4SwitchCore : public bm::Switch
      * The server takes no client any more and interrupts the reads of its
      * connections; the connection of a call that runs now is shut down, also if
      * the call waits for its client to send the rest or to read the reply, and
-     * the call ends first. A call that arrives meanwhile is answered with an
-     * error ("... destroyed") or ends with its connection. Then the server
+     * the call ends first. Once the switch marks its services as stopping,
+     * a call still waiting for the service lock cannot run, even if fully
+     * buffered. Its connection ends or it gets a "destroyed" error. The server
      * closes its port and its connections, and its threads end: a runtime CLI
      * that comes later cannot connect, and never reaches the freed switch. The
      * switch does not serve again: StartThriftServer() does nothing afterwards,
@@ -1101,6 +1103,8 @@ class P4SwitchCore : public bm::Switch
     /// Put their switch into the mode of a simulator with a clock per thread
     friend class ::P4RuntimeCallTestCase;
     friend class ::P4OtherSystemCallTestCase;
+    /// Holds the service lock while a write queues and the switch starts stopping
+    friend class ::P4ThriftQueuedCallTestCase;
     /// Calls WarnOnce() from several threads
     friend class ::P4WarnOnceThreadsTestCase;
 
@@ -1174,7 +1178,17 @@ class P4SwitchCore : public bm::Switch
      */
     void ServeThrift(int port);
 
-    struct ThriftGuard;     //!< guards the Thrift services of a switch (see StopThriftServices())
+    /// Shared by the switch and its service processors (see StopThriftServices())
+    struct ThriftGuard
+    {
+        std::mutex mutex; ///< held while a call runs, and while the switch stops its services
+        bool live{true};  ///< the switch runs calls (under mutex)
+        /// For the two below. Taken alone, or by a call under mutex; never the
+        /// other way round.
+        std::mutex socketMutex;
+        int callSocket{-1};   ///< the socket of the call that runs now, or -1
+        bool stopping{false}; ///< StopThriftServices() has begun
+    };
     class GuardedProcessor; //!< runs a call of a Thrift service while its switch is alive
     /// Held while a call of a Thrift service of this switch runs; shared with
     /// the processors of the services (GuardThriftServices()). Null before.

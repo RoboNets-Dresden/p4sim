@@ -1523,6 +1523,99 @@ class P4ThriftUnreadReplyTestCase : public P4TestCase
 };
 
 /**
+ * Hold the service lock in place of a running call. Let the server buffer a
+ * reset, then reproduce the interval in StopThriftServices() after it sets
+ * stopping but before it takes the service lock and clears live.
+ */
+class P4ThriftQueuedCallTestCase : public P4TestCase
+{
+  public:
+    P4ThriftQueuedCallTestCase()
+        : P4TestCase("A queued Thrift reset cannot clear tables while the switch stops")
+    {
+    }
+
+  private:
+    // The complete call fits in one loopback write. Wait for the server to
+    // drain its receive queue while the service lock is still held.
+    static bool Buffered(int fd, int port)
+    {
+        sockaddr_in client{};
+        socklen_t size = sizeof(client);
+        if (getsockname(fd, reinterpret_cast<sockaddr*>(&client), &size) != 0)
+        {
+            return false;
+        }
+        char endpoints[64];
+        std::snprintf(endpoints,
+                      sizeof(endpoints),
+                      "0100007F:%04X 0100007F:%04X 01 00000000:00000000",
+                      port,
+                      ntohs(client.sin_port));
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < end)
+        {
+            std::ifstream in("/proc/net/tcp");
+            std::string line;
+            while (std::getline(in, line))
+            {
+                if (line.find(endpoints) != std::string::npos)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        Ptr<Node> node = CreateObject<Node>();
+        Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+        sw->SetAttribute(
+            "JsonPath",
+            StringValue(CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json")));
+        sw->SetAttribute(
+            "FlowTablePath",
+            StringValue(CreateDataDirFilename("p4src/simple_v1model/flowtable_0.txt")));
+        sw->SetAttribute("ThriftAddress", StringValue("127.0.0.1"));
+        sw->SetAttribute("BmLogLevel", StringValue("off"));
+        node->AddDevice(sw);
+        sw->Initialize();
+        P4Controller controller;
+        controller.RegisterSwitch(sw);
+        const std::string table = "MyIngress.ipv4_nhop";
+        NS_TEST_ASSERT_MSG_EQ(controller.GetTableEntryCount(0, table), 2, "Flow table not loaded");
+        auto core = sw->GetCore();
+        core->StartThriftServer();
+        const int port = sw->GetThriftPort();
+        const int fd = ConnectTcp("127.0.0.1", port);
+        NS_TEST_ASSERT_MSG_NE(fd, -1, "Cannot connect to switch");
+        const std::string reset = StandardCall("bm_reset_state", true);
+        auto& guard = *core->m_thriftGuard;
+        bool buffered;
+        {
+            std::lock_guard<std::mutex> service(guard.mutex);
+            buffered = send(fd, reset.data(), reset.size(), MSG_NOSIGNAL) ==
+                           static_cast<ssize_t>(reset.size()) &&
+                       Buffered(fd, port);
+            std::lock_guard<std::mutex> sockets(guard.socketMutex);
+            guard.stopping = true;
+        }
+        // Give the queued call the lock before StopThriftServices() can take it.
+        pollfd answer{fd, POLLIN, 0};
+        char byte;
+        const bool closed = poll(&answer, 1, 10000) == 1 && recv(fd, &byte, 1, 0) == 0;
+        close(fd);
+        core->StopThriftServices();
+        NS_TEST_EXPECT_MSG_EQ(buffered, true, "The server did not buffer the reset");
+        NS_TEST_EXPECT_MSG_EQ(controller.GetTableEntryCount(0, table), 2, "Queued reset ran");
+        NS_TEST_EXPECT_MSG_EQ(closed, true, "The connection did not end without a reply");
+    }
+};
+
+/**
  * \ingroup p4sim-tests
  * ThriftAddress: by default the Thrift server listens on all addresses, as
  * BMv2's does; with 127.0.0.2 (which the loopback interface has on Linux), on
@@ -1642,6 +1735,7 @@ class P4ControllerTestSuite : public TestSuite
         AddTestCase(new P4ThriftServerFailureTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftStuckClientTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftUnreadReplyTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftQueuedCallTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftAddressTestCase, P4SIM_TEST_QUICK);
     }
 };

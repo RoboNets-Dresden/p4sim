@@ -493,10 +493,6 @@ class P4BmLogLevelTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
- * Switch set-up tests.
- */
-/**
- * \ingroup p4sim-tests
  * P4Helper's ASCII trace writes the switch events (SwitchEvent), which carry
  * an ID and a message: one line each, with the trace's path when the helper
  * writes several devices to one stream. (It connected the packet sinks of
@@ -550,6 +546,10 @@ class P4HelperAsciiTestCase : public P4TestCase
     }
 };
 
+/**
+ * \ingroup p4sim-tests
+ * Switch set-up tests.
+ */
 class P4simTestSuite : public TestSuite
 {
   public:

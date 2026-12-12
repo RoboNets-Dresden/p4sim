@@ -164,7 +164,8 @@ CustomHeader::SetField(const std::string& name, uint64_t value)
     {
         if (field.name == name)
         {
-            if (value >= (1ULL << field.bitWidth))
+            // A shift by 64 bits is undefined: every value fits a 64-bit field
+            if (field.bitWidth < 64 && (value >> field.bitWidth) != 0)
             {
                 throw std::out_of_range("Value exceeds the maximum allowed by field width.");
             }

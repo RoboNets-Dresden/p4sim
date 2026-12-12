@@ -101,8 +101,8 @@ class CustomHeader : public Header
     // static void RemoveHeaderAtOffset (Ptr<Packet> packet, CustomHeader &header);
 
   private:
-    HeaderLayer m_layer;         // OSI Layer for this header
-    HeaderLayerOperator m_op;    // Operator for this header
+    HeaderLayer m_layer{LAYER_3};         // OSI Layer for this header (SetLayer())
+    HeaderLayerOperator m_op{ADD_BEFORE}; // Operator for this header (SetOperator())
     uint64_t m_protocol_index;   // Protocol number
     std::vector<Field> m_fields; // Dynamic list of fields
 

@@ -169,10 +169,34 @@ SwitchedEthernetHostDevice::ReceiveFrame(Ptr<Packet> frame)
     // Promiscuous sniffer fires for every frame delivered to this device.
     m_promiscSnifferTrace(frame);
 
-    // Accept unicast-to-us, broadcast, and multicast.
-    if (dst != m_address && dst != Mac48Address::GetBroadcast() && !dst.IsGroup())
+    // As CsmaNetDevice: the promiscuous callback gets every frame, the receive
+    // callback the frames for this host, both without the Ethernet header
+    PacketType packetType = PACKET_OTHERHOST;
+    if (dst.IsBroadcast())
+    {
+        packetType = PACKET_BROADCAST;
+    }
+    else if (dst.IsGroup())
+    {
+        packetType = PACKET_MULTICAST;
+    }
+    else if (dst == m_address)
+    {
+        packetType = PACKET_HOST;
+    }
+    if (packetType == PACKET_OTHERHOST && m_promiscRxCallback.IsNull())
     {
         NS_LOG_DEBUG("ReceiveFrame: dst " << dst << " != our MAC " << m_address << " — drop");
+        return;
+    }
+
+    Ptr<Packet> stripped = frame->Copy();
+    EthernetHeader hdr;
+    stripped->RemoveHeader(hdr);
+
+    if (packetType == PACKET_OTHERHOST)
+    {
+        m_promiscRxCallback(this, stripped, proto, src, dst, packetType);
         return;
     }
 
@@ -181,12 +205,8 @@ SwitchedEthernetHostDevice::ReceiveFrame(Ptr<Packet> frame)
 
     if (!m_promiscRxCallback.IsNull())
     {
-        m_promiscRxCallback(this, frame->Copy(), proto, src, dst, PACKET_OTHERHOST);
+        m_promiscRxCallback(this, stripped->Copy(), proto, src, dst, packetType);
     }
-
-    Ptr<Packet> stripped = frame->Copy();
-    EthernetHeader hdr;
-    stripped->RemoveHeader(hdr);
 
     if (!m_rxCallback.IsNull())
     {

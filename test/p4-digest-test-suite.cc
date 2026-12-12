@@ -22,8 +22,10 @@
 #include "ns3/test.h"
 
 #include <fstream>
+#include <iostream>
 #include <set>
 #include <sstream>
+#include <string>
 
 using namespace ns3;
 
@@ -365,6 +367,107 @@ class DigestControllerLifetimeTestCase : public DigestTestCase
     }
 };
 
+/**
+ * \ingroup p4sim-tests
+ * P4Controller::ConnectToSwitchEvents() logs each SwitchEvent of the switch
+ * once, also when it is called twice, and none after the controller is
+ * destroyed. (It connected again on each call, and never disconnected: a
+ * destroyed controller still got the events.) The controller only logs the
+ * events, so the test reads its log, and needs a build with logging.
+ */
+class SwitchEventControllerTestCase : public DigestTestCase
+{
+  public:
+    SwitchEventControllerTestCase()
+        : DigestTestCase("P4Controller: each switch event is logged once, none after the "
+                         "controller is destroyed")
+    {
+    }
+
+  private:
+    /// How often \p text is in \p log
+    static size_t Occurrences(const std::string& log, const std::string& text)
+    {
+        size_t n = 0;
+        for (size_t at = log.find(text); at != std::string::npos; at = log.find(text, at + 1))
+        {
+            n++;
+        }
+        return n;
+    }
+
+    void DoRun() override
+    {
+#ifdef NS3_LOG_ENABLE
+        CreateSwitch("l2_learning", P4SWITCH_ARCH_V1MODEL);
+        std::ostringstream log;
+        std::streambuf* const clog = std::clog.rdbuf(log.rdbuf());
+        LogComponentEnable("P4Controller", LOG_LEVEL_INFO);
+        {
+            P4Controller controller;
+            controller.RegisterSwitch(m_sw);
+            controller.ConnectToSwitchEvents(0);
+            controller.ConnectToSwitchEvents(0); // already connected
+            controller.ConnectToSwitchEvents(1); // not registered
+            m_sw->EmitSwitchEvent(7, "first");
+        } // the controller is destroyed, the switch is not
+        m_sw->EmitSwitchEvent(7, "second");
+        LogComponentDisable("P4Controller", LOG_LEVEL_INFO);
+        std::clog.rdbuf(clog);
+        NS_TEST_EXPECT_MSG_EQ(Occurrences(log.str(), "Event from switch 7: first"),
+                              1,
+                              "The event should be logged once, log: " << log.str());
+        NS_TEST_EXPECT_MSG_EQ(Occurrences(log.str(), "Event from switch 7: second"),
+                              0,
+                              "The destroyed controller should log no event");
+#endif
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * P4Controller::SetP4SwitchFlowTablePath() sets the FlowTablePath of the
+ * switch, and SetP4SwitchViewFlowTablePath() the file that
+ * ViewP4SwitchFlowTableInfo() logs; an index that is not registered sets
+ * nothing. (Both set nothing.)
+ */
+class ControllerPathsTestCase : public DigestTestCase
+{
+  public:
+    ControllerPathsTestCase()
+        : DigestTestCase("P4Controller: the flow table paths of a switch can be set")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        CreateSwitch("l2_learning", P4SWITCH_ARCH_V1MODEL);
+        P4Controller controller;
+        controller.RegisterSwitch(m_sw);
+        const std::string table = CreateTempDirFilename("table.txt");
+        controller.SetP4SwitchFlowTablePath(0, table);
+        NS_TEST_EXPECT_MSG_EQ(m_sw->GetFlowTablePath(), table, "FlowTablePath not set");
+        controller.SetP4SwitchFlowTablePath(1, "other.txt"); // not registered
+        NS_TEST_EXPECT_MSG_EQ(m_sw->GetFlowTablePath(), table, "Another switch set");
+#ifdef NS3_LOG_ENABLE
+        const std::string view = CreateTempDirFilename("view.txt");
+        std::ofstream(view) << "table_dump MyIngress.mac\n";
+        controller.SetP4SwitchViewFlowTablePath(0, view);
+        controller.SetP4SwitchViewFlowTablePath(1, "other.txt"); // not registered
+        std::ostringstream log;
+        std::streambuf* const clog = std::clog.rdbuf(log.rdbuf());
+        LogComponentEnable("P4Controller", LOG_LEVEL_INFO);
+        controller.ViewP4SwitchFlowTableInfo(0);
+        LogComponentDisable("P4Controller", LOG_LEVEL_INFO);
+        std::clog.rdbuf(clog);
+        NS_TEST_EXPECT_MSG_NE(log.str().find("table_dump MyIngress.mac"),
+                              std::string::npos,
+                              "The view file was not shown, log: " << log.str());
+#endif
+    }
+};
+
 } // namespace
 
 /**
@@ -382,5 +485,7 @@ static class P4DigestTestSuite : public TestSuite
         AddTestCase(new DigestLearningTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new DigestSwapTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new DigestControllerLifetimeTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new SwitchEventControllerTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new ControllerPathsTestCase, P4SIM_TEST_QUICK);
     }
 } g_p4DigestTestSuite; //!< Static variable for test initialization

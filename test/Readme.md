@@ -34,7 +34,7 @@ as root only with `OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`.
 | Suite | Checks |
 |---|---|
 | `format-utils` | string and number conversion helpers |
-| `p4-topology-reader` | reading a topology file; a file with a node index out of range, also a negative one, a network function of a switch that does not exist, or a negative count fails, and the network functions are optional; a node without a link is still created; a fat tree needs an even number of pods, at least 2 |
+| `p4-topology-reader` | reading a topology file; blank lines after the header are ignored and missing or malformed links fail the file; a file with a node index out of range, also a negative one, a network function of a switch that does not exist, or a negative count fails, and the network functions are optional; a node without a link is still created; a fat tree needs an even number of pods, at least 2 |
 | `p4-p2p-channel` | the P4 point-to-point channel; short frames on a 100 Gbps link keep the exact line rate; `CustomHeader` fields of 1 to 64 bits take the values that fit, and survive a round trip |
 | `channel-state-test-suite` | the states of the switched-Ethernet channel |
 | `switched-ethernet-host` | the transmit queue of a host device; short frames keep the exact line rate on 100 and 400 Gbps links and at the default rate, 10 Gbps; a link between nodes of two systems (`Node::GetSystemId()`, as a parallel simulator gives them) stops the simulation, between hosts and between switches (each in a child process), and nodes of one system run; as in CSMA, the promiscuous callback gets every frame, without its header and with its packet type, and the receive callback the frames for the host |

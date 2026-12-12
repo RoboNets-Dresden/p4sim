@@ -241,12 +241,18 @@ P4TopologyReader::Read()
     nodes.resize(nodeNum, nullptr);
 
     // Read link information
-    for (int i = 0; i < linkNum && !fileStream.eof(); ++i)
+    size_t lineNumber = 1;
+    for (int i = 0; i < linkNum;)
     {
         if (!getline(fileStream, line))
         {
-            NS_LOG_WARN("Unexpected end of file while reading links.");
-            break;
+            NS_LOG_ERROR("Expected " << linkNum << " links, read " << i);
+            return false;
+        }
+        ++lineNumber;
+        if (line.find_first_not_of(" \t\r\n\f\v") == std::string::npos)
+        {
+            continue;
         }
 
         lineStream.clear();
@@ -254,8 +260,8 @@ P4TopologyReader::Read()
 
         if (!(lineStream >> fromIndex >> fromType >> toIndex >> toType >> dataRate >> delay))
         {
-            NS_LOG_ERROR("Invalid link format at line " << i + 2 << ": " << line);
-            continue;
+            NS_LOG_ERROR("Invalid link format at line " << lineNumber << ": " << line);
+            return false;
         }
 
         NS_LOG_INFO("Link " << i << ": from " << fromType << fromIndex << " to " << toType
@@ -265,8 +271,8 @@ P4TopologyReader::Read()
         if (fromIndex >= static_cast<unsigned int>(nodeNum) ||
             toIndex >= static_cast<unsigned int>(nodeNum))
         {
-            NS_LOG_ERROR("Node index out of range (0 to " << nodeNum - 1 << ") at line " << i + 2
-                                                          << ": " << line);
+            NS_LOG_ERROR("Node index out of range (0 to " << nodeNum - 1 << ") at line "
+                                                          << lineNumber << ": " << line);
             PrintHelp();
             return false;
         }
@@ -293,6 +299,7 @@ P4TopologyReader::Read()
         link_info.fromPort = fromPort;
         link_info.toPort = toPort;
         m_links.push_back(link_info);
+        ++i;
     }
 
     // Read switch network function information
@@ -377,13 +384,17 @@ P4TopologyReader::ReadSwitchNetworkFunctions(std::ifstream& fileStream, int swit
     std::string line;
     std::istringstream lineStream;
 
-    for (int i = 0; i < switchNum && !fileStream.eof(); ++i)
+    for (int i = 0; i < switchNum && !fileStream.eof();)
     {
         // The section is optional: the file may end before it, or in it
         if (!getline(fileStream, line))
         {
             NS_LOG_INFO("No network function for switch " << i << " and later ones");
             return true;
+        }
+        if (line.find_first_not_of(" \t\r\n\f\v") == std::string::npos)
+        {
+            continue;
         }
 
         lineStream.clear();
@@ -406,6 +417,7 @@ P4TopologyReader::ReadSwitchNetworkFunctions(std::ifstream& fileStream, int swit
         }
         m_switchNetFunc[switchIndex] = networkFunction;
         NS_LOG_INFO("Switch " << switchIndex << " assigned function " << networkFunction);
+        ++i;
     }
     return true;
 }

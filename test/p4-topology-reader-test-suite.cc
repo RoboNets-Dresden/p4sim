@@ -70,7 +70,7 @@ private:
  * its vectors). The network functions are optional: the file may end before
  * them, with a newline or without one (with one, the file failed). A node that
  * no link names is created after the others (it was a null pointer in the
- * containers).
+ * containers). Blank lines are ignored, but every declared link must parse.
  */
 class P4TopologyReaderFilesTestCase : public TestCase
 {
@@ -91,14 +91,47 @@ private:
 
   void DoRun () override
   {
-    const std::string links = "1 2 2\n1 h 0 s 1Gbps 1ms\n2 h 0 s 1Gbps 1ms\n";
+    const std::string first = "1 h 0 s 1Gbps 1ms";
+    const std::string second = "2 h 0 s 1Gbps 1ms";
+    const std::string partial = "1 2 2\n" + first;
+    const std::string links = partial + "\n" + second + "\n";
+    NS_TEST_EXPECT_MSG_EQ (Read ("short.txt", partial + "\n"), nullptr, "Missing last link");
+    NS_TEST_EXPECT_MSG_EQ (Read ("short-no-newline.txt", partial), nullptr,
+                           "Missing last link without a final newline");
+    NS_TEST_EXPECT_MSG_EQ (Read ("broken.txt", partial + "\nbroken\n"), nullptr, "Bad last link");
+    NS_TEST_EXPECT_MSG_EQ (Read ("broken-no-newline.txt", partial + "\nbroken"), nullptr,
+                           "Bad last link without a final newline");
+    NS_TEST_EXPECT_MSG_EQ (Read ("middle.txt", "1 2 3\n" + first + "\nbroken\n" + second + "\n"),
+                           nullptr, "Bad middle link");
+
+    Ptr<P4TopologyReader> spaced
+        = Read ("blanks.txt", partial + "\n \t\r\n" + second + "\n\n \r\n");
+    // A failed assertion does not end the test case (ns-3 goes on unless run
+    // with --stop-on-failure): check a reader before using it
+    NS_TEST_ASSERT_MSG_NE (spaced, nullptr, "Blank lines between and after links");
+    if (spaced)
+      {
+        NS_TEST_EXPECT_MSG_EQ (spaced->LinksSize (), 2, "Blank lines do not count as links");
+      }
+    Ptr<P4TopologyReader> spacedFunctions
+        = Read ("blank-before-function.txt", links + "\n0 BASIC\n");
+    NS_TEST_ASSERT_MSG_NE (spacedFunctions, nullptr, "Blank line before a network function");
+    if (spacedFunctions)
+      {
+        NS_TEST_EXPECT_MSG_EQ (spacedFunctions->GetSwitchNetFunc ().at (0), "BASIC",
+                               "Blank lines do not count as network functions");
+      }
+
     NS_TEST_EXPECT_MSG_NE (Read ("no-functions.txt", links), nullptr, "Newline at the end");
     NS_TEST_EXPECT_MSG_NE (
         Read ("no-functions-no-newline.txt", links.substr (0, links.size () - 1)), nullptr,
         "No newline at the end");
     Ptr<P4TopologyReader> named = Read ("functions.txt", links + "0 BASIC\n");
     NS_TEST_ASSERT_MSG_NE (named, nullptr, "With the network functions");
-    NS_TEST_EXPECT_MSG_EQ (named->GetSwitchNetFunc ().at (0), "BASIC", "Network function");
+    if (named)
+      {
+        NS_TEST_EXPECT_MSG_EQ (named->GetSwitchNetFunc ().at (0), "BASIC", "Network function");
+      }
 
     NS_TEST_EXPECT_MSG_EQ (Read ("link-index.txt", "1 2 2\n1 h 0 s 1Gbps 1ms\n3 h 0 s 1Gbps 1ms\n"),
                            nullptr, "Node 3 of 3 nodes");
@@ -111,10 +144,14 @@ private:
     Ptr<P4TopologyReader> unlinked
         = Read ("unlinked.txt", "1 3 2\n1 h 0 s 1Gbps 1ms\n2 h 0 s 1Gbps 1ms\n");
     NS_TEST_ASSERT_MSG_NE (unlinked, nullptr, "A host without a link");
-    NS_TEST_ASSERT_MSG_EQ (unlinked->GetHostNodeContainer ().GetN (), 3, "Hosts");
-    for (uint32_t i = 0; i < 3; i++)
+    if (unlinked)
       {
-        NS_TEST_EXPECT_MSG_NE (unlinked->GetHostNodeContainer ().Get (i), nullptr, "Host " << i);
+        const NodeContainer hosts = unlinked->GetHostNodeContainer ();
+        NS_TEST_EXPECT_MSG_EQ (hosts.GetN (), 3, "Hosts");
+        for (uint32_t i = 0; i < hosts.GetN (); i++)
+          {
+            NS_TEST_EXPECT_MSG_NE (hosts.Get (i), nullptr, "Host " << i);
+          }
       }
   }
 };

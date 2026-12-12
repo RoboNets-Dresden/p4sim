@@ -475,6 +475,11 @@ class P4SwitchNetDevice : public NetDevice
     // Helpers
     // -----------------------------------------------------------------------
 
+    /// Set the ThriftAddress attribute and pass it to the core if already initialized.
+    void SetThriftAddress(const std::string& address);
+    /// Return the ThriftAddress attribute.
+    std::string GetThriftAddress() const;
+
     /**
      * \brief Transmit \p packet on port \p port.
      *        Schedules PortTransmitEnd() based on the channel's DataRate.

@@ -1830,6 +1830,9 @@ P4SwitchCore::SetThriftAddress(const std::string& address)
                                 }),
                     "Switch ID " << m_p4SwitchId << ": invalid ThriftAddress '" << address
                                  << "' (expected an IP address or a host name)");
+    NS_ABORT_MSG_IF(m_thriftServerStarted && address != m_thriftAddress,
+                    "Switch ID " << m_p4SwitchId
+                                 << ": cannot change ThriftAddress after the Thrift server starts");
     m_thriftAddress = address;
 }
 

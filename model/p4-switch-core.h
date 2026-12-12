@@ -207,7 +207,8 @@ class P4SwitchCore : public bm::Switch
      * this address. For a host name, Thrift listens on one of its addresses only
      * (an IPv6 one first): "localhost" may give ::1 alone, so prefer an IP
      * address. An address with other characters than letters, digits, '.', ':'
-     * and '-' ends the simulation.
+     * and '-' ends the simulation. Once the server starts, setting a different
+     * address ends the simulation. Setting the same address again is allowed.
      */
     void SetThriftAddress(const std::string& address);
 

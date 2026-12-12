@@ -192,9 +192,11 @@ P4SwitchNetDevice::GetTypeId()
                           "alone. Empty (the default): all addresses, as BMv2's simple_switch. "
                           "For a host name the server listens on one of its addresses only "
                           "(an IPv6 one first), so prefer an IP address. The runtime CLI that "
-                          "the switch runs connects to it.",
+                          "the switch runs connects to it. Set it before the server starts. "
+                          "Changing it after startup ends the simulation.",
                           StringValue(""),
-                          MakeStringAccessor(&P4SwitchNetDevice::m_thriftAddress),
+                          MakeStringAccessor(&P4SwitchNetDevice::SetThriftAddress,
+                                             &P4SwitchNetDevice::GetThriftAddress),
                           MakeStringChecker())
 
             .AddAttribute("InputBufferSizeLow",
@@ -1461,6 +1463,22 @@ P4SwitchNetDevice::ConfigureCore(P4SwitchCore& core) const
         }
         core.SetLearningTable(config);
     }
+}
+
+void
+P4SwitchNetDevice::SetThriftAddress(const std::string& address)
+{
+    if (auto core = GetCore())
+    {
+        core->SetThriftAddress(address);
+    }
+    m_thriftAddress = address;
+}
+
+std::string
+P4SwitchNetDevice::GetThriftAddress() const
+{
+    return m_thriftAddress;
 }
 
 int

@@ -321,6 +321,9 @@ authentication: `ThriftAddress` `127.0.0.1` keeps it to this machine, and the
 CLI that the switch runs connects to that address. Give an IP address: for a
 host name, Thrift listens on one of its addresses only (an IPv6 one first), so
 `localhost` may mean `::1` alone, where a client of `127.0.0.1` cannot connect.
+Set `ThriftAddress` before the server starts. You can still set it after device
+initialization if the server has yet to start. Once it starts, setting a
+different address ends the simulation. Setting the same address again is safe.
 Each switch guards its services with a lock of its own, so a client that stops
 in the middle of a call, or does not read the reply, holds up only its own
 switch, until the switch stops its server and with it that call.

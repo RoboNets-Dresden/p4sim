@@ -1681,6 +1681,89 @@ class P4ThriftAddressTestCase : public P4TestCase
     }
 };
 
+/// The first CLI starts the server with the address set after initialization.
+class P4ThriftLateAddressTestCase : public P4TestCase
+{
+  public:
+    P4ThriftLateAddressTestCase()
+        : P4TestCase("ThriftAddress set after initialization reaches the server and CLI")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        auto sw =
+            CreateSwitch(CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json"), "");
+        NS_TEST_ASSERT_MSG_EQ(sw->GetCore()->IsThriftServerStarted(),
+                              false,
+                              "Server already started");
+        sw->SetAttribute("ThriftAddress", StringValue("127.0.0.2"));
+        StringValue address;
+        sw->GetAttribute("ThriftAddress", address);
+        NS_TEST_EXPECT_MSG_EQ(address.Get(), "127.0.0.2", "Wrong ThriftAddress read back");
+
+        const auto file = CreateDataDirFilename("p4src/simple_v1model/flowtable_0.txt");
+        NS_TEST_EXPECT_MSG_EQ(sw->GetCore()->ExecuteCliCommands(file), 0, "CLI failed");
+        const auto addresses = ListeningAddresses(sw->GetThriftPort());
+        NS_TEST_ASSERT_MSG_EQ(addresses.size(), 1, "Expected a single listening socket");
+        NS_TEST_EXPECT_MSG_EQ((addresses.empty() ? std::string() : addresses.front()),
+                              "0200007F",
+                              "Expected 127.0.0.2 alone");
+        size_t entries = 0;
+        sw->GetCore()->mt_get_num_entries(0, "MyIngress.ipv4_nhop", &entries);
+        NS_TEST_EXPECT_MSG_EQ(entries, 2, "The CLI did not load the flow table");
+    }
+};
+
+/// Both the attribute and the core reject a change after the server starts.
+class P4ThriftAddressChangeTestCase : public P4TestCase
+{
+  public:
+    P4ThriftAddressChangeTestCase()
+        : P4TestCase("Only the same ThriftAddress is allowed after server startup")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const auto json = CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json");
+        for (bool attribute : {true, false})
+        {
+            const auto result = p4sim_test::RunInChild([json, attribute]() {
+                Simulator::Destroy();
+                auto sw = CreateSwitch(json, "");
+                sw->GetCore()->StartThriftServer();
+                auto set = [&](const std::string& address) {
+                    if (attribute)
+                    {
+                        sw->SetAttribute("ThriftAddress", StringValue(address));
+                    }
+                    else
+                    {
+                        sw->GetCore()->SetThriftAddress(address);
+                    }
+                };
+                set("");
+                std::cout << "Same address accepted" << std::endl;
+                set("127.0.0.1");
+            });
+            const char* path = attribute ? "ThriftAddress" : "SetThriftAddress";
+            NS_TEST_EXPECT_MSG_NE(result.output.find("Same address accepted"),
+                                  std::string::npos,
+                                  path << " rejected the same address: " << result.output);
+            NS_TEST_EXPECT_MSG_EQ(result.aborted, true, path << " allowed an address change");
+            NS_TEST_EXPECT_MSG_NE(
+                result.output.find("cannot change ThriftAddress after the Thrift server starts"),
+                std::string::npos,
+                path << " unexpected message: " << result.output);
+        }
+    }
+};
+
 /**
  * \ingroup p4sim-tests
  * P4Controller tests.
@@ -1737,6 +1820,8 @@ class P4ControllerTestSuite : public TestSuite
         AddTestCase(new P4ThriftUnreadReplyTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftQueuedCallTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ThriftAddressTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftLateAddressTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ThriftAddressChangeTestCase, P4SIM_TEST_QUICK);
     }
 };
 

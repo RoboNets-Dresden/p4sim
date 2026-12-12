@@ -45,6 +45,7 @@
 #include "ns3/format-utils.h"
 #include "ns3/link-framing.h"
 #include "ns3/network-module.h"
+#include "ns3/p4-core-v1model.h"
 #include "ns3/p4-latency-features.h"
 #include "ns3/p4-p2p-helper.h"
 #include "ns3/p4-runtime-api.h"
@@ -1701,6 +1702,26 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
         return DefaultSimulatorImpl::GetDelayLeft(id);
     }
 
+    /// \return the reads of the clock from another thread (Now())
+    uint32_t GetNOtherThreadClockReads() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_otherThreadClockReads;
+    }
+
+    Time Now() const override
+    {
+        // Unison has no clock for such a thread either. A runtime call reads
+        // the clock on the default simulator, not with a clock per thread
+        // (P4SwitchCore::SimulationNow()).
+        if (std::this_thread::get_id() != m_thread)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_otherThreadClockReads++;
+        }
+        return DefaultSimulatorImpl::Now();
+    }
+
   private:
     /// Count a call named \p name from another thread
     void Check(const char* name) const
@@ -1716,9 +1737,10 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
     }
 
     std::thread::id m_thread{std::this_thread::get_id()}; ///< the simulation's thread
-    mutable std::mutex m_mutex;                           ///< for the two below
+    mutable std::mutex m_mutex;                           ///< for the three below
     mutable uint32_t m_otherThreadCalls{0};               ///< calls from another thread
     mutable std::string m_first;                          ///< the first of them
+    mutable uint32_t m_otherThreadClockReads{0};          ///< Now() from another thread
 };
 
 /**
@@ -1817,12 +1839,79 @@ class P4RuntimeCallTestCase : public TestCase
         NS_TEST_EXPECT_MSG_EQ(simulator->GetNOtherThreadCalls(&first),
                               0,
                               "A runtime call used an event, first Simulator::" << first);
+        if (m_threadClocks)
+        {
+            NS_TEST_EXPECT_MSG_EQ(simulator->GetNOtherThreadClockReads(),
+                                  0,
+                                  "A runtime call read the simulator's clock");
+        }
         NS_TEST_EXPECT_MSG_EQ(learned, 4, "S1 ... S4 were not learned");
         NS_TEST_EXPECT_MSG_EQ(status, 0, "simple_switch_CLI failed");
         NS_TEST_EXPECT_MSG_EQ(afterCli, 0, "The learning table kept removed entries");
         NS_TEST_EXPECT_MSG_EQ(pendingAfterCli, true, "The runtime call swapped at once");
         NS_TEST_EXPECT_MSG_EQ(core->IsSwapPending(), false, "The swap never happened");
         NS_TEST_EXPECT_MSG_EQ(table->GetNEntries(), 1, "S5 was not learned");
+        Simulator::Destroy();
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * A runtime call that sets the rate or the depth of an egress queue that holds
+ * no packet yet creates the queue. It must not read the simulator's clock: the
+ * call runs in a thread of the Thrift server, for which a simulator with a clock
+ * per thread (Unison for ns-3) has no clock, and crashes. At 5 ms the runtime
+ * CLI sets the rate and the depth of port 2 of a v1model switch with output
+ * queues; the test runs on the default simulator, which counts the reads of its
+ * clock from another thread.
+ */
+class P4RuntimeQueueCallTestCase : public TestCase
+{
+  public:
+    P4RuntimeQueueCallTestCase()
+        : TestCase("Runtime CLI: set_queue_rate and set_queue_depth on a new queue read no clock")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Simulator::Destroy();
+        Ptr<SimulationThreadCheck> simulator = CreateObject<SimulationThreadCheck>();
+        Simulator::SetImplementation(simulator);
+
+        Setup setup;
+        setup.json = "cut_through/l2_switch_v1model.json";
+        setup.flowTable = "cut_through/flowtable_3ports.txt";
+        Network net = Build(setup);
+        auto core = dynamic_cast<P4CoreV1model*>(net.sw->GetCore());
+        NS_TEST_ASSERT_MSG_EQ((core != nullptr), true, "No v1model core");
+        const std::string commands = CreateTempDirFilename("queue-calls.txt");
+        int status = -1;
+        Simulator::Schedule(MilliSeconds(5), [&]() {
+            std::ofstream(commands) << "set_queue_rate 1000 2\nset_queue_depth 16 2\n";
+            status = core->ExecuteCliCommands(commands);
+        });
+        Simulator::Stop(MilliSeconds(6));
+        Simulator::Run();
+
+        std::string first;
+        NS_TEST_EXPECT_MSG_EQ(status, 0, "simple_switch_CLI failed");
+        NS_TEST_EXPECT_MSG_EQ(core->GetEgressPriorityQueueRate(2, 0),
+                              uint64_t{1000},
+                              "Rate not set");
+        NS_TEST_EXPECT_MSG_EQ(core->GetEgressPriorityQueueDepth(2, 0), size_t{16}, "Depth not set");
+        NS_TEST_EXPECT_MSG_EQ(simulator->GetNOtherThreadCalls(&first),
+                              0,
+                              "A runtime call used an event, first Simulator::" << first);
+        NS_TEST_EXPECT_MSG_EQ(simulator->GetNOtherThreadClockReads(),
+                              0,
+                              "Creating a queue read the simulator's clock");
         Simulator::Destroy();
     }
 
@@ -2394,5 +2483,6 @@ static class P4LatencyTestSuite : public TestSuite
         }
         AddTestCase(new P4RuntimeCallTestCase(true), P4SIM_TEST_QUICK);
         AddTestCase(new P4RuntimeCallTestCase(false), P4SIM_TEST_QUICK);
+        AddTestCase(new P4RuntimeQueueCallTestCase, P4SIM_TEST_QUICK);
     }
 } g_p4LatencyTestSuite;

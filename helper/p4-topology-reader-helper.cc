@@ -75,6 +75,7 @@ P4TopologyReaderHelper::GetTopologyReader ()
       if (!m_inputModel->Read ())
         {
           NS_LOG_ERROR ("Failed to read the topology file.");
+          m_inputModel = nullptr; // a later call reads the file again
           return nullptr;
         }
     }

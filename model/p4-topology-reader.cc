@@ -226,6 +226,12 @@ P4TopologyReader::Read()
         PrintHelp();
         return false;
     }
+    if (switchNum < 0 || hostNum < 0 || linkNum < 0)
+    {
+        NS_LOG_ERROR("Negative count in the first line of the topology file: " << line);
+        PrintHelp();
+        return false;
+    }
 
     NS_LOG_INFO("P4 topology with " << switchNum << " switches, " << hostNum << " hosts, and "
                                     << linkNum << " links.");
@@ -254,6 +260,16 @@ P4TopologyReader::Read()
 
         NS_LOG_INFO("Link " << i << ": from " << fromType << fromIndex << " to " << toType
                             << toIndex << " with DataRate " << dataRate << " and Delay " << delay);
+
+        // The nodes are numbered from 0 to the number of switches and hosts - 1
+        if (fromIndex >= static_cast<unsigned int>(nodeNum) ||
+            toIndex >= static_cast<unsigned int>(nodeNum))
+        {
+            NS_LOG_ERROR("Node index out of range (0 to " << nodeNum - 1 << ") at line " << i + 2
+                                                          << ": " << line);
+            PrintHelp();
+            return false;
+        }
 
         // Create nodes if they do not exist
         CreateNodeIfNeeded(nodes, fromIndex, createdNodeNum);
@@ -285,6 +301,17 @@ P4TopologyReader::Read()
         NS_LOG_ERROR("Failed to read switch network functions.");
         PrintHelp();
         return false;
+    }
+
+    // A node that no link names has no node yet: create it now, after the
+    // others, which keep their IDs
+    for (int i = 0; i < nodeNum; ++i)
+    {
+        if (nodes[i] == nullptr)
+        {
+            NS_LOG_WARN("No link names node " << i);
+            CreateNodeIfNeeded(nodes, i, createdNodeNum);
+        }
     }
 
     // Populate m_switches and m_hosts containers
@@ -352,10 +379,11 @@ P4TopologyReader::ReadSwitchNetworkFunctions(std::ifstream& fileStream, int swit
 
     for (int i = 0; i < switchNum && !fileStream.eof(); ++i)
     {
+        // The section is optional: the file may end before it, or in it
         if (!getline(fileStream, line))
         {
-            NS_LOG_WARN("Unexpected end of file while reading switch network functions.");
-            return false;
+            NS_LOG_INFO("No network function for switch " << i << " and later ones");
+            return true;
         }
 
         lineStream.clear();
@@ -370,6 +398,12 @@ P4TopologyReader::ReadSwitchNetworkFunctions(std::ifstream& fileStream, int swit
             return false;
         }
 
+        if (switchIndex < 0 || switchIndex >= switchNum)
+        {
+            NS_LOG_ERROR("Switch index out of range (0 to "
+                         << switchNum - 1 << ") in switch network function line: " << line);
+            return false;
+        }
         m_switchNetFunc[switchIndex] = networkFunction;
         NS_LOG_INFO("Switch " << switchIndex << " assigned function " << networkFunction);
     }

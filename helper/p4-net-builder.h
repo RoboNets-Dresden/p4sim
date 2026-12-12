@@ -16,6 +16,7 @@
 #include "ns3/p4-topology-reader.h"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ns3
@@ -83,6 +84,16 @@ BuildNetworkFromTopology(Ptr<P4TopologyReader> topoReader,
     {
         const unsigned int fromIndex = iter->GetFromIndex();
         const unsigned int toIndex = iter->GetToIndex();
+        // Switches are nodes 0 to switchNum - 1 ('s'), hosts the ones after ('h')
+        for (auto [index, type] :
+             {std::pair{fromIndex, iter->GetFromType()}, std::pair{toIndex, iter->GetToType()}})
+        {
+            NS_ABORT_MSG_IF(
+                (type == 's' && index >= switchNum) ||
+                    (type == 'h' && (index < switchNum || index - switchNum >= hostNodes.size())),
+                "BuildNetworkFromTopology: node " << index << " is not a '" << type << "' ("
+                                                  << switchNum << " switches, then the hosts)");
+        }
         NetDeviceContainer link =
             channelHelper.Install(NodeContainer(iter->GetFromNode(), iter->GetToNode()));
 

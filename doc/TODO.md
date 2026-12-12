@@ -148,8 +148,7 @@ the run time in the default build.
 - **The time per hop grows with the network**: the instructions per hop stay the
   same, but from k=4 to k=8 the cycles per hop double (77,000 to 151,000), as the
   state of 80 BMv2 switches no longer fits in the caches. Fewer allocations per
-  packet (`ConvertToBmPacket()`, below) help here too.
-- **`ConvertToBmPacket()`** allocates and copies each frame twice (1 to 2 %).
+  packet help here too.
 
 ## Bugs and cleanups
 

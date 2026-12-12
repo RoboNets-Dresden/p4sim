@@ -33,6 +33,8 @@
 
 #include <cmath>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace ns3;
 using p4sim_test::ChildResult;
@@ -56,6 +58,28 @@ void
 Count(uint32_t* drops, Ptr<const Packet> frame)
 {
     (*drops)++;
+}
+
+/// Records the packet type and size of a frame in the promiscuous callback
+bool
+Promiscuous(std::vector<std::pair<NetDevice::PacketType, uint32_t>>* frames,
+            Ptr<NetDevice>,
+            Ptr<const Packet> packet,
+            uint16_t,
+            const Address&,
+            const Address&,
+            NetDevice::PacketType type)
+{
+    frames->emplace_back(type, packet->GetSize());
+    return true;
+}
+
+/// Counts a frame in the receive callback
+bool
+Received(uint32_t* frames, Ptr<NetDevice>, Ptr<const Packet>, uint16_t, const Address&)
+{
+    (*frames)++;
+    return true;
 }
 
 /// Records the size of a dropped frame
@@ -356,6 +380,71 @@ LinkSystemsTestCase::DoRun()
     NS_TEST_EXPECT_MSG_EQ(ended, !split, "Wrong ending, output: " << r.output);
 }
 
+/// Host 0 sends a frame to host 1, a broadcast, a frame to another host and a
+/// multicast. As CsmaNetDevice, host 1 passes every frame to its promiscuous
+/// callback, with the Ethernet header removed and the packet type of the
+/// destination, and the three frames for it to its receive callback and MacRx.
+/// (The promiscuous callback got only the frames for the host, with the header,
+/// and always PACKET_OTHERHOST.)
+class HostPromiscuousTestCase : public TestCase
+{
+  public:
+    HostPromiscuousTestCase()
+        : TestCase("The promiscuous callback gets every frame, with its packet type")
+    {
+    }
+
+  private:
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+
+    void DoRun() override
+    {
+        Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+        Ptr<SwitchedEthernetHostDevice> hosts[2];
+        for (auto& host : hosts)
+        {
+            Ptr<Node> node = CreateObject<Node>();
+            host = CreateObject<SwitchedEthernetHostDevice>();
+            host->SetAddress(Mac48Address::Allocate());
+            node->AddDevice(host);
+            host->Attach(channel);
+        }
+        std::vector<std::pair<NetDevice::PacketType, uint32_t>> promiscuous;
+        uint32_t received = 0;
+        std::vector<Time> macRx;
+        hosts[1]->SetPromiscReceiveCallback(MakeBoundCallback(&Promiscuous, &promiscuous));
+        hosts[1]->SetReceiveCallback(MakeBoundCallback(&Received, &received));
+        hosts[1]->TraceConnectWithoutContext("MacRx", MakeBoundCallback(&Record, &macRx));
+        const Mac48Address destinations[] = {Mac48Address::ConvertFrom(hosts[1]->GetAddress()),
+                                             Mac48Address::GetBroadcast(),
+                                             Mac48Address("00:00:00:00:99:99"),
+                                             Mac48Address::GetMulticast(Ipv4Address("239.1.1.1"))};
+        for (const Mac48Address& destination : destinations)
+        {
+            Simulator::Schedule(MicroSeconds(1), [&hosts, destination]() {
+                hosts[0]->Send(Create<Packet>(PAYLOAD), destination, 0x88b5);
+            });
+        }
+        Simulator::Run();
+
+        const NetDevice::PacketType types[] = {NetDevice::PACKET_HOST,
+                                               NetDevice::PACKET_BROADCAST,
+                                               NetDevice::PACKET_OTHERHOST,
+                                               NetDevice::PACKET_MULTICAST};
+        NS_TEST_ASSERT_MSG_EQ(promiscuous.size(), 4, "Frames to the promiscuous callback");
+        for (size_t i = 0; i < 4; i++)
+        {
+            NS_TEST_EXPECT_MSG_EQ(promiscuous[i].first, types[i], "Packet type of frame " << i);
+            NS_TEST_EXPECT_MSG_EQ(promiscuous[i].second, PAYLOAD, "Header left on frame " << i);
+        }
+        NS_TEST_EXPECT_MSG_EQ(received, 3, "Frames to the receive callback");
+        NS_TEST_EXPECT_MSG_EQ(macRx.size(), 3, "Frames in MacRx");
+    }
+};
+
 static class SwitchedEthernetHostTestSuite : public TestSuite
 {
   public:
@@ -365,6 +454,7 @@ static class SwitchedEthernetHostTestSuite : public TestSuite
         AddTestCase(new HostTxQueueTestCase(0), P4SIM_TEST_QUICK);
         AddTestCase(new HostTxQueueTestCase(5), P4SIM_TEST_QUICK);
         AddTestCase(new HostDetachTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new HostPromiscuousTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase(""), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase("100Gbps"), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase("400Gbps"), P4SIM_TEST_QUICK);

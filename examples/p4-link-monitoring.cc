@@ -125,7 +125,7 @@ main(int argc, char* argv[])
     topoHelper.SetFileName(p4Dir + "/topo.txt");
     topoHelper.SetFileType("CsmaTopo");
     Ptr<P4TopologyReader> topo = topoHelper.GetTopologyReader();
-    NS_ABORT_MSG_IF(topo->LinksSize() == 0, "Cannot read " << p4Dir << "/topo.txt");
+    NS_ABORT_MSG_IF(!topo || topo->LinksSize() == 0, "Cannot read " << p4Dir << "/topo.txt");
     NodeContainer hosts = topo->GetHostNodeContainer();
     NodeContainer switches = topo->GetSwitchNodeContainer();
     CsmaHelper csma;

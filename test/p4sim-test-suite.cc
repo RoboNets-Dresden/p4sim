@@ -12,6 +12,7 @@
 
 #include "ns3/core-module.h"
 #include "ns3/network-module.h"
+#include "ns3/p4-helper.h"
 #include "ns3/p4-switch-core.h"
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/p4sim-ns3-compat.h"
@@ -25,6 +26,7 @@
 #include <fstream>
 #include <map>
 #include <netinet/in.h>
+#include <sstream>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -491,6 +493,61 @@ class P4BmLogLevelTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
+ * P4Helper's ASCII trace writes the switch events (SwitchEvent), which carry
+ * an ID and a message: one line each, with the trace's path when the helper
+ * writes several devices to one stream. (It connected the packet sinks of
+ * AsciiTraceHelper, which do not fit the trace, and the simulation stopped.)
+ */
+class P4HelperAsciiTestCase : public P4TestCase
+{
+  public:
+    P4HelperAsciiTestCase()
+        : P4TestCase("P4Helper's ASCII trace writes the switch events")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        P4Helper p4;
+        p4.SetDeviceAttribute(
+            "JsonPath",
+            StringValue(CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json")));
+        p4.SetDeviceAttribute("BmLogLevel", StringValue("off"));
+        Ptr<Node> node = CreateObject<Node>();
+        NetDeviceContainer devices = p4.Install(node);
+        Ptr<P4SwitchNetDevice> sw = DynamicCast<P4SwitchNetDevice>(devices.Get(0));
+        NS_TEST_ASSERT_MSG_NE(sw, nullptr, "No switch");
+
+        const std::string own = CreateTempDirFilename("p4-helper-ascii.tr");
+        p4.EnableAscii(own, sw, true); // a file of its own, no path in the lines
+        const std::string shared = CreateTempDirFilename("p4-helper-ascii-shared.tr");
+        AsciiTraceHelper ascii;
+        p4.EnableAscii(ascii.CreateFileStream(shared), devices);
+
+        Simulator::Schedule(MilliSeconds(1), [sw]() { sw->EmitSwitchEvent(7, "hello"); });
+        Simulator::Run();
+        Simulator::Destroy();
+
+        auto read = [](const std::string& path) {
+            std::ifstream file(path);
+            std::ostringstream text;
+            text << file.rdbuf();
+            return text.str();
+        };
+        std::ostringstream path;
+        path << "/NodeList/" << node->GetId() << "/DeviceList/" << sw->GetIfIndex()
+             << "/$ns3::P4SwitchNetDevice/SwitchEvent";
+        NS_TEST_EXPECT_MSG_EQ(read(own), "e 0.001 7 hello\n", "Wrong line in " << own);
+        NS_TEST_EXPECT_MSG_EQ(read(shared),
+                              "e 0.001 " + path.str() + " 7 hello\n",
+                              "Wrong line in " << shared);
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * Switch set-up tests.
  */
 class P4simTestSuite : public TestSuite
@@ -513,6 +570,7 @@ class P4simTestSuite : public TestSuite
         AddTestCase(new P4DeprecatedAttributesTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4FlowTableErrorsTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4FlowTableAgainTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4HelperAsciiTestCase, P4SIM_TEST_QUICK);
     }
 };
 

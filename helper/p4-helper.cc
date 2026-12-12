@@ -16,11 +16,36 @@
 #include "ns3/p4sim-ns3-compat.h"
 #include "ns3/packet.h"
 #include "ns3/pcap-file-wrapper.h"
+#include "ns3/simulator.h"
 #include "ns3/trace-helper.h"
 
 namespace ns3 {
 
 NS_LOG_COMPONENT_DEFINE("P4Helper");
+
+namespace
+{
+
+/// Write a switch event (SwitchEvent) to an ASCII trace: "e <time in s> <ID> <message>"
+void
+AsciiSwitchEventSink(Ptr<OutputStreamWrapper> stream, uint32_t id, const std::string& message)
+{
+    *stream->GetStream() << "e " << Simulator::Now().GetSeconds() << " " << id << " " << message
+                         << std::endl;
+}
+
+/// The same with the trace's path: "e <time in s> <path> <ID> <message>"
+void
+AsciiSwitchEventSinkWithContext(Ptr<OutputStreamWrapper> stream,
+                                std::string context,
+                                uint32_t id,
+                                const std::string& message)
+{
+    *stream->GetStream() << "e " << Simulator::Now().GetSeconds() << " " << context << " " << id
+                         << " " << message << std::endl;
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // Construction
@@ -149,14 +174,16 @@ P4Helper::EnableAsciiInternal(Ptr<OutputStreamWrapper> stream,
 
     Packet::EnablePrinting();
 
+    // SwitchEvent gives an ID and a message, not a packet: AsciiTraceHelper's
+    // packet sinks do not fit it
     if (!stream)
     {
         AsciiTraceHelper asciiHelper;
         std::string filename = explicitFilename ? prefix
                                                 : asciiHelper.GetFilenameFromDevice(prefix, device);
         Ptr<OutputStreamWrapper> theStream = asciiHelper.CreateFileStream(filename);
-        asciiHelper.HookDefaultReceiveSinkWithoutContext<P4SwitchNetDevice>(
-            device, "SwitchEvent", theStream);
+        device->TraceConnectWithoutContext("SwitchEvent",
+                                           MakeBoundCallback(&AsciiSwitchEventSink, theStream));
         return;
     }
 
@@ -164,8 +191,7 @@ P4Helper::EnableAsciiInternal(Ptr<OutputStreamWrapper> stream,
     oss << "/NodeList/" << nd->GetNode()->GetId()
         << "/DeviceList/" << nd->GetIfIndex()
         << "/$ns3::P4SwitchNetDevice/SwitchEvent";
-    Config::Connect(oss.str(),
-                    MakeBoundCallback(&AsciiTraceHelper::DefaultReceiveSinkWithContext, stream));
+    Config::Connect(oss.str(), MakeBoundCallback(&AsciiSwitchEventSinkWithContext, stream));
 }
 
 } // namespace ns3

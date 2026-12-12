@@ -22,11 +22,13 @@
 #include "ns3/test.h"
 #include "ns3/drop-tail-queue.h"
 #include "ns3/simulator.h"
+#include "ns3/custom-header.h"
 #include "ns3/custom-p2p-net-device.h"
 #include "ns3/p4-p2p-channel.h"
 #include "ns3/net-device-queue-interface.h"
 
 #include <cmath>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -211,6 +213,56 @@ private:
 };
 
 /**
+ * \ingroup p4sim-tests
+ * CustomHeader: a field takes the values that fit its width, also a field of
+ * 64 bits (whose limit, 1 << 64, is undefined in C++: it took none but 0 on
+ * x86), and a header keeps its fields when serialized and read back.
+ */
+class CustomHeaderFieldTest : public TestCase
+{
+public:
+  CustomHeaderFieldTest ()
+      : TestCase ("CustomHeader: fields of 1 to 64 bits take the values that fit")
+  {
+  }
+
+private:
+  void DoRun () override
+  {
+    CustomHeader header;
+    header.AddField ("flag", 1);
+    header.AddField ("tag", 15);
+    header.AddField ("wide", 64);
+    header.SetField ("flag", 1);
+    header.SetField ("tag", 0x7fff);
+    header.SetField ("wide", 0xfedcba9876543210ULL);
+    NS_TEST_EXPECT_MSG_EQ (header.GetField ("wide"), 0xfedcba9876543210ULL, "64-bit field");
+    bool rejected = false;
+    try
+      {
+        header.SetField ("tag", 0x8000);
+      }
+    catch (const std::out_of_range &)
+      {
+        rejected = true;
+      }
+    NS_TEST_EXPECT_MSG_EQ (rejected, true, "A 15-bit field took 0x8000");
+
+    Buffer buffer;
+    buffer.AddAtStart (header.GetSerializedSize ());
+    header.Serialize (buffer.Begin ());
+    CustomHeader read (header);
+    read.SetField ("flag", 0);
+    read.SetField ("tag", 0);
+    read.SetField ("wide", 0);
+    read.Deserialize (buffer.Begin ());
+    NS_TEST_EXPECT_MSG_EQ (read.GetField ("flag"), 1, "flag read back");
+    NS_TEST_EXPECT_MSG_EQ (read.GetField ("tag"), 0x7fff, "tag read back");
+    NS_TEST_EXPECT_MSG_EQ (read.GetField ("wide"), 0xfedcba9876543210ULL, "wide read back");
+  }
+};
+
+/**
  * \brief TestSuite for PointToPoint module
  */
 class PointToPointTestSuite : public TestSuite
@@ -226,6 +278,7 @@ PointToPointTestSuite::PointToPointTestSuite () : TestSuite ("p4-p2p-channel", T
 {
   AddTestCase (new PointToPointTest, P4SIM_TEST_QUICK);
   AddTestCase (new PointToPointExactRateTest, P4SIM_TEST_QUICK);
+  AddTestCase (new CustomHeaderFieldTest, P4SIM_TEST_QUICK);
 }
 
 static PointToPointTestSuite g_pointToPointTestSuite; //!< The testsuite

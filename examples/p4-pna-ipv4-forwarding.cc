@@ -271,7 +271,7 @@ main(int argc, char* argv[])
     NS_LOG_INFO("Reading topology: " << topoInput);
 
     Ptr<P4TopologyReader> topoReader = p4TopoHelper.GetTopologyReader();
-    if (topoReader->LinksSize() == 0)
+    if (!topoReader || topoReader->LinksSize() == 0)
     {
         NS_LOG_ERROR("Failed to read topology file: " << topoInput);
         return -1;

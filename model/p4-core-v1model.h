@@ -287,6 +287,15 @@ class P4CoreV1model : public P4SwitchCore
     /// one.  \p outcome tells the TM what actually happened to the frame.
     void TmNotifyTxDone(uint32_t outPort, TmTxOutcome outcome);
 
+    /// Drop trace of the Traffic Manager: the frame it drops may be the last
+    /// one in the switch, so a pending swap may take place now (also for a drop
+    /// in a fabric round, an event of the Traffic Manager)
+    void TmDropped(uint8_t reason,
+                   uint32_t inPort,
+                   uint32_t outPort,
+                   uint8_t priority,
+                   uint32_t sizeBytes);
+
     /// Schedule a TmNotifyTxDone() for \p outPort after \p delay, recording its
     /// EventId in m_pendingTxDone so the destructor can cancel it before the TM
     /// is disposed (a pending completion must never fire on a torn-down core).

@@ -187,7 +187,7 @@ main(int argc, char* argv[])
     // Get the topology reader, and read the file, load in the m_linksList.
     Ptr<P4TopologyReader> topoReader = p4TopoHelper.GetTopologyReader();
 
-    if (topoReader->LinksSize() == 0)
+    if (!topoReader || topoReader->LinksSize() == 0)
     {
         NS_LOG_ERROR("Problems reading the topology file. Failing.");
         return -1;

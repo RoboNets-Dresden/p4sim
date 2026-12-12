@@ -6,6 +6,8 @@
  */
 
 #include "ns3/fattree-topo-helper.h"
+
+#include "ns3/abort.h"
 #include "ns3/log.h"
 
 #include <cstdlib>
@@ -102,6 +104,9 @@ FattreeTopoHelper::UintToStr(unsigned int temp)
 void
 FattreeTopoHelper::Build(unsigned int podNum)
 {
+    // k pods of k/2 aggregation and k/2 edge switches each, (k/2)^2 core switches
+    NS_ABORT_MSG_IF(podNum < 2 || podNum % 2 != 0,
+                    "A fat tree needs an even number of pods, at least 2: " << podNum);
     m_podNum = podNum;
     m_coreSwitchNum = (podNum / 2) * (podNum / 2);
     // maybe overflow

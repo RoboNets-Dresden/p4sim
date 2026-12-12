@@ -306,7 +306,8 @@ IpStrToBytes(const std::string& str, unsigned int bitWidth)
     std::string res;
     res.resize(ceil(double(bitWidth) / 8));
     std::string full_ip_res = IpStrToBytes(str);
-    for (size_t i = 0; i < res.size(); i++)
+    // The address has 4 bytes, none if it does not parse; the rest stays 0
+    for (size_t i = 0; i < res.size() && i < full_ip_res.size(); i++)
     {
         res[i] = full_ip_res[i];
     }
@@ -365,8 +366,7 @@ ParseParam(std::string& input_str, unsigned int bitwidth)
         // return ipv6Addr_to_bytes(input_str);
     }
 
-    int bw = (bitwidth + 7) / 8;
-    return IntToBytes(input_str, bw);
+    return IntToBytes(input_str, static_cast<int>(bitwidth)); // IntToBytes() takes bits
 }
 
 uint64_t

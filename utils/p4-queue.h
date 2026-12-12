@@ -181,6 +181,7 @@ class NSQueueingLogicPriRL
         if (q_info_pri.size >= q_info_pri.capacity)
             return 0;
         q_info_pri.last_sent = get_next_tp(q_info_pri);
+        q_info_pri.sent_any = true;
         q_info_pri.queue.emplace(item,
                                  queue_id,
                                  q_info_pri.last_sent,
@@ -208,6 +209,7 @@ class NSQueueingLogicPriRL
         if (q_info_pri.size >= q_info_pri.capacity)
             return 0;
         q_info_pri.last_sent = get_next_tp(q_info_pri);
+        q_info_pri.sent_any = true;
         q_info_pri.queue.emplace(std::move(item),
                                  queue_id,
                                  q_info_pri.last_sent,
@@ -690,10 +692,7 @@ class NSQueueingLogicPriRL
         QueueInfoPri(size_t capacity, uint64_t queue_rate_pps)
             : capacity(capacity),
               queue_rate_pps(queue_rate_pps),
-              pkt_delay_time(rate_to_time(queue_rate_pps)),
-              // as if the last packet had left one interval ago: the first
-              // packet of a queue is not held back
-              last_sent(Simulator::Now() - pkt_delay_time)
+              pkt_delay_time(rate_to_time(queue_rate_pps))
         {
         }
 
@@ -708,7 +707,8 @@ class NSQueueingLogicPriRL
         size_t capacity;
         uint64_t queue_rate_pps;
         Time pkt_delay_time;
-        Time last_sent;
+        Time last_sent;       ///< send time of the last packet, if sent_any
+        bool sent_any{false}; ///< a packet has entered the queue
     };
 
     /**
@@ -758,7 +758,13 @@ class NSQueueingLogicPriRL
 
     Time get_next_tp(const QueueInfoPri& q_info_pri)
     {
-        // Calculate when the next step should be sent
+        // Calculate when the next step should be sent. The first packet of a
+        // queue is not held back, whatever rate the queue had when it was
+        // created (a runtime call that sets its rate or depth may create it).
+        if (!q_info_pri.sent_any)
+        {
+            return Simulator::Now();
+        }
         return (Simulator::Now() > q_info_pri.last_sent + q_info_pri.pkt_delay_time)
                    ? Simulator::Now()
                    : q_info_pri.last_sent + q_info_pri.pkt_delay_time;

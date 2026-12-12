@@ -221,6 +221,9 @@ P4CoreV1model::start_and_return_()
                 [this](uint32_t outPort, uint8_t priority, std::unique_ptr<TmPayload> payload) {
                     this->TmTransmit(outPort, priority, std::move(payload));
                 });
+            m_trafficManager->TraceConnectWithoutContext(
+                "Drop",
+                MakeCallback(&P4CoreV1model::TmDropped, this));
             NS_LOG_INFO("Switch ID: " << m_p4SwitchId << " VOQ + fabric Traffic Manager enabled ("
                                       << nPorts << " ports, port rate = " << m_linkRateBps
                                       << " bps)");
@@ -1424,6 +1427,12 @@ P4CoreV1model::ReleaseTmFrame(uint32_t port)
         m_tmFrameInBuffer.erase(port);
         ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::TRANSMITTED);
     }
+}
+
+void
+P4CoreV1model::TmDropped(uint8_t, uint32_t, uint32_t, uint8_t, uint32_t)
+{
+    CheckPendingSwap(); // the switch may hold no packet now
 }
 
 void

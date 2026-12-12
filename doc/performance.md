@@ -278,8 +278,11 @@ the C and C++ libraries (`malloc`, `memcpy`, `std::string`, ...) and in ns-3's
   ports +5.5 % (k=4) and +4.9 % (k=8).
 - **P4sim's glue** has no single hot spot: the largest items are the
   switched-Ethernet channel (4 %), the egress dequeue (1 %), `Receive()` (1 %)
-  and `ConvertToBmPacket()` (1 to 2 %), which allocates and copies each frame
-  twice.
+  and `ConvertToBmPacket()` (1 to 2 %), which allocated and copied each frame
+  twice. Since December 2026 it copies the frame once, straight into the BMv2
+  packet. At the same time, `GetAddressIndex()` switched to a hash table
+  keyed by address type, length and bytes. With both changes, one switch ran
+  1 % faster and fat trees ran 2 to 4 % faster (k=4 to k=16).
 - **ns-3's logging** costs 4 % in the default build: every `NS_LOG_*` statement
   checks whether its component is enabled, even when none is.
 - BMv2's event logger (`BMELOG`), which the `tofino-like` target profile needs,

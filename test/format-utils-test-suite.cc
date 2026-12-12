@@ -191,6 +191,13 @@ FormatUtilsTestCase::TestIpStrToBytes ()
 {
   NS_TEST_ASSERT_MSG_EQ (IpStrToBytes ("10.1.0.1"), (std::string ("\x0a\x01\x00\x01", 4)),
                          "IpStrToBytes failed for valid IP address");
+  // Wider than the address, or an address that does not parse: zeros, no read
+  // past the 4 bytes
+  NS_TEST_ASSERT_MSG_EQ (IpStrToBytes ("10.1.0.1", 48),
+                         (std::string ("\x0a\x01\x00\x01\x00\x00", 6)),
+                         "IpStrToBytes failed for 48 bits");
+  NS_TEST_ASSERT_MSG_EQ (IpStrToBytes ("not an address", 32), (std::string (4, '\0')),
+                         "IpStrToBytes failed for a wrong address");
 }
 
 /**
@@ -212,6 +219,10 @@ FormatUtilsTestCase::TestIntToBytes ()
 {
   NS_TEST_ASSERT_MSG_EQ (IntToBytes ("123", 16), (std::string ("\x00\x7b", 2)), "IntToBytes failed for 16-bit width");
   NS_TEST_ASSERT_MSG_EQ (IntToBytes ("255", 8), "\xff", "IntToBytes failed for 8-bit width");
+  // ParseParam() gives IntToBytes() the width in bits (it gave bytes: 1 byte for 16 bits)
+  std::string param = "123";
+  NS_TEST_ASSERT_MSG_EQ (ParseParam (param, 16), (std::string ("\x00\x7b", 2)),
+                         "ParseParam failed for 16-bit width");
 }
 
 /**

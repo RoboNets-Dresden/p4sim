@@ -271,7 +271,7 @@ main(int argc, char* argv[])
         readerHelper.SetFileName(dir + "topo.txt");
         readerHelper.SetFileType("CsmaTopo");
         Ptr<P4TopologyReader> reader = readerHelper.GetTopologyReader();
-        NS_ABORT_MSG_IF(reader->LinksSize() == 0, "cannot read " << dir << "topo.txt");
+        NS_ABORT_MSG_IF(!reader || reader->LinksSize() == 0, "cannot read " << dir << "topo.txt");
         hosts = reader->GetHostNodeContainer();
         switches = reader->GetSwitchNodeContainer();
         internet.Install(hosts);

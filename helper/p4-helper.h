@@ -111,7 +111,8 @@ class P4Helper : public PcapHelperForDevice, public AsciiTraceHelperForDevice
                             bool promiscuous,
                             bool explicitFilename) override;
 
-    // AsciiTraceHelperForDevice
+    // AsciiTraceHelperForDevice: writes the switch events (SwitchEvent), one
+    // line "e <time in s> [<trace path>] <ID> <message>" each
     void EnableAsciiInternal(Ptr<OutputStreamWrapper> stream,
                              std::string prefix,
                              Ptr<NetDevice> nd,

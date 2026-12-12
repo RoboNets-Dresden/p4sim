@@ -375,6 +375,109 @@ class PnaDropSwapTestCase : public TestCase
 };
 
 /**
+ * A V1model switch with the VOQ Traffic Manager (EnableVoqFabric) whose egress
+ * queues take no frame (EgressQueueLimit 1 byte): a fabric round moves each
+ * frame from its VOQ to an egress queue, which drops it. A swap asked for while
+ * a frame is in the pipeline (PipelineDelay) waits for it, and takes place when
+ * the Traffic Manager drops the frame. (The drop, in an event of the Traffic
+ * Manager, did not tell the switch: the swap waited for the next frame.)
+ */
+class VoqDropSwapTestCase : public TestCase
+{
+  public:
+    VoqDropSwapTestCase()
+        : TestCase("v1model with VOQs: a swap that waits for a frame takes place when the "
+                   "Traffic Manager drops the frame")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        Ptr<Node> switchNode = CreateObject<Node>();
+        Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+        sw->SetAttribute("P4SwitchArch", UintegerValue(P4SWITCH_ARCH_V1MODEL));
+        sw->SetAttribute(
+            "JsonPath",
+            StringValue(CreateDataDirFilename("p4src/egress_ports/egress_ports_v1model.json")));
+        sw->SetAttribute("FlowTablePath", StringValue(""));
+        sw->SetAttribute("EnableSwap", BooleanValue(true));
+        sw->SetAttribute("BmLogLevel", StringValue("off"));
+        sw->SetAttribute("EnableVoqFabric", BooleanValue(true));
+        sw->SetAttribute("PipelineDelay", TimeValue(MicroSeconds(10)));
+        switchNode->AddDevice(sw);
+
+        std::vector<Arrival> arrivals; // at host 1
+        Ptr<SwitchedEthernetHostDevice> hosts[2];
+        const char* macs[] = {"00:00:00:00:00:10", "00:00:00:00:00:01"};
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+            channel->SetAttribute("DataRate", DataRateValue(DataRate("10Gbps")));
+            sw->Attach(channel);
+            Ptr<Node> node = CreateObject<Node>();
+            hosts[i] = CreateObject<SwitchedEthernetHostDevice>();
+            hosts[i]->SetAddress(Mac48Address(macs[i]));
+            node->AddDevice(hosts[i]);
+            hosts[i]->Attach(channel);
+        }
+        hosts[1]->TraceConnectWithoutContext("PromiscSniffer",
+                                             MakeBoundCallback(&Record, &arrivals));
+        sw->Initialize();
+        P4SwitchCore* core = sw->GetCore();
+        auto* v1model = dynamic_cast<P4CoreV1model*>(core);
+        NS_TEST_ASSERT_MSG_NE(v1model, nullptr, "Not a V1model core");
+        Ptr<P4TrafficManager> tm = v1model->GetTrafficManager();
+        NS_TEST_ASSERT_MSG_NE(tm, nullptr, "No Traffic Manager");
+        tm->SetAttribute("EgressQueueLimit", UintegerValue(1));
+        uint32_t drops = 0;
+        tm->TraceConnectWithoutContext("Drop", MakeBoundCallback(&CountTmDrop, &drops));
+
+        // The frame reaches the switch about 1 us after it is sent and leaves
+        // the pipeline 10 us later; the swap is asked for in between
+        bool pendingAfterRequest = false;
+        bool pendingAfterDrop = true;
+        Simulator::Schedule(MicroSeconds(1), [&]() {
+            hosts[0]->Send(Create<Packet>(PAYLOAD), hosts[1]->GetAddress(), 0x88b5);
+        });
+        Simulator::Schedule(MicroSeconds(6), [&]() {
+            std::string json = CreateDataDirFilename("p4src/swap/swap_v1model.json");
+            NS_TEST_EXPECT_MSG_EQ(core->load_new_config(ReadFile(json)),
+                                  bm::RuntimeInterface::SUCCESS,
+                                  "load_new_config failed");
+            NS_TEST_EXPECT_MSG_EQ(core->swap_configs(),
+                                  bm::RuntimeInterface::SUCCESS,
+                                  "swap_configs failed");
+            pendingAfterRequest = core->IsSwapPending();
+        });
+        Simulator::Schedule(MicroSeconds(30), [&]() { pendingAfterDrop = core->IsSwapPending(); });
+        Simulator::Stop(MilliSeconds(1));
+        Simulator::Run();
+
+        NS_TEST_EXPECT_MSG_EQ(pendingAfterRequest,
+                              true,
+                              "The swap did not wait for the frame in the pipeline");
+        NS_TEST_EXPECT_MSG_EQ(drops, 1, "The Traffic Manager should drop the frame");
+        NS_TEST_EXPECT_MSG_EQ(pendingAfterDrop,
+                              false,
+                              "The swap did not take place when the frame was dropped");
+        NS_TEST_EXPECT_MSG_EQ(arrivals.size(), 0, "A frame left the switch");
+    }
+
+    /// Drop trace of the Traffic Manager: counts the drops
+    static void CountTmDrop(uint32_t* drops, uint8_t, uint32_t, uint32_t, uint8_t, uint32_t)
+    {
+        (*drops)++;
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
  * Without EnableSwap, BMv2 refuses to load a new program, and the switch keeps
  * forwarding with its program.
  */
@@ -439,6 +542,7 @@ static class P4ConfigSwapTestSuite : public TestSuite
         AddTestCase(new ConfigSwapTestCase("pna", P4NIC_ARCH_PNA, true, SwapBy::CORE),
                     P4SIM_TEST_QUICK);
         AddTestCase(new PnaDropSwapTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new VoqDropSwapTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("pipeline", P4SWITCH_ARCH_PIPELINE, false, SwapBy::CORE),
                     P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("psa", P4SWITCH_ARCH_PSA, true, SwapBy::CORE),

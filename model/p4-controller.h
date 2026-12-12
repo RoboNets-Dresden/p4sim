@@ -10,6 +10,7 @@
 #include "ns3/p4-switch-core.h"
 #include <ns3/network-module.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -70,7 +71,9 @@ public:
   void SetDigestCallback(Callback<void, uint32_t, const P4Digest &> cb);
 
   /**
-   * @brief Connect controller to switch's trace sources
+   * @brief Log the SwitchEvent trace of a registered switch (HandleSwitchEvent()),
+   * until the controller is destroyed. A second call for the same switch, or an
+   * index that is not registered, connects nothing (a warning is logged).
    * @param switchIndex Index of the switch in m_connectedSwitches
    */
   void ConnectToSwitchEvents(uint32_t switchIndex);
@@ -88,13 +91,15 @@ public:
 
   /**
    * @brief View detailed flow table, counter, register, and meter information
-   *        for a specific P4 switch.
+   *        for a specific P4 switch: log the lines of its view file
+   *        (SetP4SwitchViewFlowTablePath()), by default of its flow table file.
    * @param index Index of the P4 switch in the controller's collection.
    */
   void ViewP4SwitchFlowTableInfo(uint32_t index);
   /**
    * @brief Set the path for viewing flow table information of a specific P4
-   * switch.
+   * switch (ViewP4SwitchFlowTableInfo()). An index that is not registered sets
+   * nothing (a warning is logged).
    * @param index Index of the P4 switch in the controller's collection.
    * @param viewFlowTablePath File path for viewing flow table information.
    */
@@ -102,7 +107,9 @@ public:
                                     const std::string &viewFlowTablePath);
 
   /**
-   * @brief Set the path for populating the flow table of a specific P4 switch.
+   * @brief Set the path for populating the flow table of a specific P4 switch:
+   * its FlowTablePath, which the switch reads when it is initialized. An index
+   * that is not registered sets nothing (a warning is logged).
    * @param index Index of the P4 switch in the controller's collection.
    * @param flowTablePath File path for populating flow table entries.
    */
@@ -870,6 +877,12 @@ private:
 
   /// Gets the digests of the registered switches (see SetDigestCallback())
   Callback<void, uint32_t, const P4Digest &> m_digestCallback;
+
+  /// The switches whose SwitchEvent is connected (ConnectToSwitchEvents())
+  std::vector<uint32_t> m_eventSwitches;
+
+  /// The view file of a switch, by index (SetP4SwitchViewFlowTablePath())
+  std::map<size_t, std::string> m_viewFlowTablePaths;
 };
 
 } // namespace ns3

@@ -41,6 +41,10 @@ P4Controller::~P4Controller() {
     m_connectedSwitches[i]->TraceDisconnectWithoutContext("Digest",
                                                           DigestSink(i));
   }
+  for (uint32_t index : m_eventSwitches) {
+    m_connectedSwitches[index]->TraceDisconnectWithoutContext(
+        "SwitchEvent", MakeCallback(&P4Controller::HandleSwitchEvent, this));
+  }
 }
 
 void P4Controller::RegisterSwitch(ns3::Ptr<ns3::P4SwitchNetDevice> sw) {
@@ -89,17 +93,17 @@ void P4Controller::ConnectToSwitchEvents(uint32_t index) {
 
   Ptr<P4SwitchNetDevice> sw = m_connectedSwitches[index];
 
-  if (!sw) {
-    NS_LOG_WARN("No switch found for " << index);
+  if (std::find(m_eventSwitches.begin(), m_eventSwitches.end(), index) !=
+      m_eventSwitches.end()) {
+    NS_LOG_WARN("The events of switch " << index << " are already connected");
     return;
   }
 
-  std::ostringstream path;
-  path << "/NodeList/" << sw->GetNode()->GetId() << "/DeviceList/"
-       << sw->GetIfIndex() << "/$ns3::P4SwitchNetDevice/SwitchEvent";
-
-  Config::ConnectWithoutContext(
-      path.str(), MakeCallback(&P4Controller::HandleSwitchEvent, this));
+  // Connected to the device itself, not through a Config path: the destructor
+  // disconnects it, and a switch need not be on a node yet
+  sw->TraceConnectWithoutContext(
+      "SwitchEvent", MakeCallback(&P4Controller::HandleSwitchEvent, this));
+  m_eventSwitches.push_back(index);
 
   NS_LOG_INFO("Connected to SwitchEvent trace source for switch " << index);
 }
@@ -124,7 +128,10 @@ void P4Controller::ViewP4SwitchFlowTableInfo(uint32_t index) {
   }
 
   Ptr<P4SwitchNetDevice> sw = m_connectedSwitches[index];
-  std::string path = sw->GetFlowTablePath();
+  auto view = m_viewFlowTablePaths.find(index);
+  std::string path = view != m_viewFlowTablePaths.end()
+                         ? view->second
+                         : sw->GetFlowTablePath();
   std::ifstream file(path);
 
   if (!file.is_open()) {
@@ -2158,11 +2165,23 @@ bool P4Controller::MirroringGet(uint32_t index, uint32_t sessionId,
 }
 
 void P4Controller::SetP4SwitchViewFlowTablePath(
-    size_t index, const std::string &viewFlowTablePath) {}
+    size_t index, const std::string &viewFlowTablePath) {
+  NS_LOG_FUNCTION(this << index << viewFlowTablePath);
+  if (index >= m_connectedSwitches.size()) {
+    NS_LOG_WARN("Invalid switch index " << index);
+    return;
+  }
+  m_viewFlowTablePaths[index] = viewFlowTablePath;
+}
 
 void P4Controller::SetP4SwitchFlowTablePath(size_t index,
                                             const std::string &flowTablePath) {
   NS_LOG_FUNCTION(this << index << flowTablePath);
+  if (index >= m_connectedSwitches.size()) {
+    NS_LOG_WARN("Invalid switch index " << index);
+    return;
+  }
+  m_connectedSwitches[index]->SetFlowTablePath(flowTablePath);
 }
 
 } // namespace ns3

@@ -6,7 +6,8 @@
  *
  * Not tested on purpose, because the comments and the code disagree and the
  * intended timing model is still open: the spacing before set_rate() is called
- * ("no rate limit" vs. 1 ms) and whether the first element waits one interval.
+ * ("no rate limit" vs. 1 ms). The first element of a queue does not wait
+ * (#40), whichever way the queue got its rate: P4QueueRateTestCase.
  */
 
 #include "ns3/p4-queue.h"
@@ -14,6 +15,7 @@
 #include "ns3/simulator.h"
 #include "ns3/test.h"
 
+#include <string>
 #include <vector>
 
 using namespace ns3;
@@ -114,23 +116,38 @@ class P4QueueCapacityTestCase : public P4TestCase
 /**
  * \ingroup p4sim-tests
  * With set_rate(R), the elements of a port leave in FIFO order exactly 1/R apart,
- * and a busy port does not delay another port.
+ * and a busy port does not delay another port. The first element leaves at
+ * once, whether the rate is that of the port (set_rate(port, R), which creates
+ * the queue) or that of all ports (set_rate_for_all(R), the default of new
+ * queues).
  */
 class P4QueueRateTestCase : public P4TestCase
 {
   public:
-    P4QueueRateTestCase()
-        : P4TestCase("Rate: FIFO, one interval apart, ports independent")
+    /// \param allPorts whether the test sets the rate of all ports
+    explicit P4QueueRateTestCase(bool allPorts)
+        : P4TestCase(std::string("Rate (") + (allPorts ? "all ports" : "per port") +
+                     "): the first at once, FIFO, one interval apart, ports independent"),
+          m_allPorts(allPorts)
     {
     }
 
   private:
+    bool m_allPorts; ///< whether the test sets the rate of all ports
+
     void DoRun() override
     {
         Queue queue(1, 10, SingleWorker(), 1);
+        if (m_allPorts)
+        {
+            queue.set_rate_for_all(1000); // one element per ms
+        }
         for (size_t port : {0, 1})
         {
-            queue.set_rate(port, 1000); // one element per ms
+            if (!m_allPorts)
+            {
+                queue.set_rate(port, 1000);
+            }
             for (int i = 0; i < 3; i++)
             {
                 queue.push_front(port, static_cast<int>(10 * port) + i);
@@ -151,6 +168,7 @@ class P4QueueRateTestCase : public P4TestCase
         {
             return;
         }
+        NS_TEST_EXPECT_MSG_EQ(ports[0][0].time, Seconds(0), "The first element waited");
         for (size_t i = 0; i < 3; i++)
         {
             NS_TEST_EXPECT_MSG_EQ(ports[0][i].item, static_cast<int>(i), "Not FIFO");
@@ -212,7 +230,8 @@ class P4QueueTestSuite : public TestSuite
         : TestSuite("p4-queue", TestSuite::Type::UNIT)
     {
         AddTestCase(new P4QueueCapacityTestCase, P4SIM_TEST_QUICK);
-        AddTestCase(new P4QueueRateTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4QueueRateTestCase(false), P4SIM_TEST_QUICK);
+        AddTestCase(new P4QueueRateTestCase(true), P4SIM_TEST_QUICK);
         AddTestCase(new P4QueuePriorityTestCase, P4SIM_TEST_QUICK);
     }
 };

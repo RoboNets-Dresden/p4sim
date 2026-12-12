@@ -99,9 +99,11 @@ a controller of your own) runs in a thread of the switch's Thrift server, for wh
 Unison has no clock and no events. With Unison's multithreaded or hybrid
 simulator (`P4SwitchCore::HasThreadClocks()`), `get_time_elapsed` and
 `get_time_since_epoch` there report the time at which the switch last read the
-clock: for the commands of `ExecuteCliCommands()`, and a flow table that the CLI
-loads, the time of the event that runs them; with any other simulator, they
-read the simulation clock as before. With any simulator, a runtime call uses no
+clock. `ExecuteCliCommands()` samples the event time before running the CLI,
+including when loading a flow table. If an event of another system runs the
+CLI, the switch keeps its last sample and the commands read that time.
+With any other simulator, they read the simulation clock as before.
+With any simulator, a runtime call uses no
 simulator event: a learning table forgets the entries that it removes at once,
 and erases them and cancels their aging at its next event, in the simulation.
 A swap asked for in a runtime call takes place in the simulation, at the

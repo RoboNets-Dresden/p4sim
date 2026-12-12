@@ -2084,8 +2084,8 @@ P4SwitchCore::RunCli(const std::string& commandsFile,
         cmd += " --thrift-ip " + m_thriftAddress; // otherwise the CLI connects to localhost
     }
     NS_LOG_DEBUG("Executing CLI command: " << cmd);
-    // The commands run in runtime calls, which with a clock per thread read the
-    // time of this event
+    // With a clock per thread, sample this event's time for the CLI unless
+    // another system runs it. In that case the CLI reads the last sample.
     SimulationNow();
     std::string output = RunWithInput(cmd, fd);
     close(fd);

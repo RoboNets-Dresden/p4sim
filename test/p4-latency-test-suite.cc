@@ -1923,11 +1923,15 @@ class P4OtherSystemCallTestCase : public TestCase
         int status = -1;
         uint32_t afterCall = 0;
         bool pendingAfterCall = false;
+        Time lastTx;
+        Time s4Tx;
+        net.sw->TraceConnectWithoutContext("MacTx", MakeBoundCallback(&RecordTxBegin, &lastTx));
         int64_t switchClock = -1;   // the switch's time before the event
         Time seen;                  // SimulationNow() in the event
         int64_t clockAfterCall = 0; // the switch's time after the event's calls
         Simulator::ScheduleWithContext(other->GetId(), MilliSeconds(5), [&]() {
             outside = core->IsOutsideOwnEvents();
+            s4Tx = lastTx;
             switchClock = core->m_clock.load();
             seen = core->SimulationNow();
             learned = table->GetNEntries();
@@ -1955,8 +1959,10 @@ class P4OtherSystemCallTestCase : public TestCase
         const uint32_t calls = simulator->GetNOtherThreadCalls(&first);
         if (m_threadClocks)
         {
-            // The switch last read its clock when S4 arrived, before 5 ms; the
-            // event of system 1 reads that time and leaves it as it is
+            // The switch last sampled its clock when forwarding S4. RecordTxBegin
+            // reads the simulator clock independently of the switch's cache.
+            NS_TEST_EXPECT_MSG_GT_OR_EQ(s4Tx, MilliSeconds(4), "Missing transmission of S4");
+            NS_TEST_EXPECT_MSG_EQ(TimeStep(switchClock), s4Tx, "Stale switch clock after S4");
             NS_TEST_EXPECT_MSG_LT(switchClock,
                                   MilliSeconds(5).GetTimeStep(),
                                   "The switch's time is not that of its own last event");

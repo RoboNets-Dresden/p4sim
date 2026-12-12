@@ -467,11 +467,11 @@ class P4SwitchCore : public bm::Switch
      * The switch reads the simulation clock through this function. A runtime
      * call runs outside the simulation (GetRuntimeCallSwitch()). A simulator with
      * a clock per thread (HasThreadClocks()) has none for it: then it gets the
-     * time at which the switch last read the clock, for the commands of
-     * ExecuteCliCommands() the time of the event that runs them. So does an
-     * event of another system (IsOutsideOwnEvents()), whose thread has a clock
-     * of its own; it leaves the time of the switch as it is. Any other
-     * simulator has one clock, which the runtime call reads.
+     * time at which the switch last read the clock. ExecuteCliCommands()
+     * samples the clock before running the CLI. An event of another system
+     * (IsOutsideOwnEvents()) reads the last sample without updating it, even
+     * when it runs the CLI. With any other simulator, runtime calls read the
+     * single simulation clock.
      *
      * @return the simulation time
      */

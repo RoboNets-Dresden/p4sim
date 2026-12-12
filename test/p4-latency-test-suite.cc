@@ -1861,9 +1861,11 @@ class P4RuntimeCallTestCase : public TestCase
  * entry of S2, then the table), loads the same program and asks for the swap;
  * the learning table no longer counts the removed entries. With a clock per
  * thread, the event uses no simulator event, and the swap waits for the next
- * packet, S5 at 6 ms, which the new program learns. On the default simulator,
- * which runs every event in one thread, the event cancels the aging of the
- * removed entries and swaps at once, as before.
+ * packet, S5 at 6 ms, which the new program learns; the event reads the time at
+ * which the switch last read its clock (P4SwitchCore::SimulationNow()), and
+ * leaves it as it is. On the default simulator, which runs every event in one
+ * thread, the event cancels the aging of the removed entries and swaps at once,
+ * as before, and it reads the simulator's time.
  */
 class P4OtherSystemCallTestCase : public TestCase
 {
@@ -1921,8 +1923,13 @@ class P4OtherSystemCallTestCase : public TestCase
         int status = -1;
         uint32_t afterCall = 0;
         bool pendingAfterCall = false;
+        int64_t switchClock = -1;   // the switch's time before the event
+        Time seen;                  // SimulationNow() in the event
+        int64_t clockAfterCall = 0; // the switch's time after the event's calls
         Simulator::ScheduleWithContext(other->GetId(), MilliSeconds(5), [&]() {
             outside = core->IsOutsideOwnEvents();
+            switchClock = core->m_clock.load();
+            seen = core->SimulationNow();
             learned = table->GetNEntries();
             uint8_t mac[6];
             source(2).CopyTo(mac);
@@ -1938,6 +1945,7 @@ class P4OtherSystemCallTestCase : public TestCase
             status |= api.SwapConfigs();
             afterCall = table->GetNEntries();
             pendingAfterCall = core->IsSwapPending();
+            clockAfterCall = core->m_clock.load();
         });
         Simulator::Schedule(MilliSeconds(6), &SendFrom, net.hosts[0], source(5), 60);
         Simulator::Stop(MilliSeconds(7));
@@ -1945,6 +1953,24 @@ class P4OtherSystemCallTestCase : public TestCase
 
         std::string first;
         const uint32_t calls = simulator->GetNOtherThreadCalls(&first);
+        if (m_threadClocks)
+        {
+            // The switch last read its clock when S4 arrived, before 5 ms; the
+            // event of system 1 reads that time and leaves it as it is
+            NS_TEST_EXPECT_MSG_LT(switchClock,
+                                  MilliSeconds(5).GetTimeStep(),
+                                  "The switch's time is not that of its own last event");
+            NS_TEST_EXPECT_MSG_EQ(seen,
+                                  TimeStep(switchClock),
+                                  "The event of another system read its own clock");
+            NS_TEST_EXPECT_MSG_EQ(clockAfterCall,
+                                  switchClock,
+                                  "The event of another system set the switch's time");
+        }
+        else
+        {
+            NS_TEST_EXPECT_MSG_EQ(seen, MilliSeconds(5), "The event did not read the simulator");
+        }
         NS_TEST_EXPECT_MSG_EQ(outside, m_threadClocks, "The event of system 1 is outside or not");
         NS_TEST_EXPECT_MSG_EQ(learned, 4, "S1 ... S4 were not learned");
         NS_TEST_EXPECT_MSG_EQ(status, 0, "A call of the runtime API failed");

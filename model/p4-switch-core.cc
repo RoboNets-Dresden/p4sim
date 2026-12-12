@@ -580,6 +580,10 @@ P4SwitchCore::P4SwitchCore(P4SwitchNetDevice* netDevice,
     static int switch_id = 1;
     m_p4SwitchId = switch_id++;
     m_threadClocks = SimulatorHasThreadClocks();
+    if (netDevice != nullptr && netDevice->GetNode() != nullptr)
+    {
+        m_nodeId = netDevice->GetNode()->GetId();
+    }
     // With a clock per thread: what the runtime calls read until the switch
     // reads the clock again
     SimulationNow();
@@ -2101,7 +2105,7 @@ P4SwitchCore::SimulationNow()
     {
         return Simulator::Now();
     }
-    if (GetRuntimeCallSwitch() != nullptr)
+    if (IsOutsideOwnEvents())
     {
         return TimeStep(m_clock.load(std::memory_order_relaxed));
     }
@@ -2130,6 +2134,10 @@ P4SwitchCore::IsOutsideOwnEvents() const
     // An event of a node of another system runs in another thread. An event
     // without a node runs while the threads of the systems wait.
     const uint32_t context = Simulator::GetContext();
+    if (context == m_nodeId)
+    {
+        return false; // an event of the switch itself, the usual caller
+    }
     Ptr<Node> node = m_switchNetDevice ? m_switchNetDevice->GetNode() : nullptr;
     if (context == Simulator::NO_CONTEXT || !node || context >= NodeList::GetNNodes())
     {

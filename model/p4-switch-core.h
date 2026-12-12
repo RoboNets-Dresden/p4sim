@@ -15,6 +15,7 @@
 #include "ns3/p4-learning-table.h"
 #include "ns3/p4-queue-scheduler.h"
 #include "ns3/p4-switch-net-device.h"
+#include "ns3/simulator.h"
 #include "ns3/target-profile.h"
 
 #include <atomic>
@@ -467,7 +468,9 @@ class P4SwitchCore : public bm::Switch
      * call runs outside the simulation (GetRuntimeCallSwitch()). A simulator with
      * a clock per thread (HasThreadClocks()) has none for it: then it gets the
      * time at which the switch last read the clock, for the commands of
-     * ExecuteCliCommands() the time of the event that runs them. Any other
+     * ExecuteCliCommands() the time of the event that runs them. So does an
+     * event of another system (IsOutsideOwnEvents()), whose thread has a clock
+     * of its own; it leaves the time of the switch as it is. Any other
      * simulator has one clock, which the runtime call reads.
      *
      * @return the simulation time
@@ -512,9 +515,10 @@ class P4SwitchCore : public bm::Switch
      * system raised: that event runs in another thread, and may neither
      * schedule nor cancel the events of this switch. Such a caller changes the
      * switch as a runtime call does: the learning table erases the entries
-     * it forgets at its next event, and a swap takes place at the next packet
-     * event of the switch. With any other simulator, only a runtime call is
-     * outside.
+     * it forgets at its next event, a swap takes place at the next packet
+     * event of the switch, and SimulationNow() gives the time at which the
+     * switch last read its clock. With any other simulator, only a runtime call
+     * is outside.
      *
      * @return whether the caller runs outside the events of this switch's system
      */
@@ -1151,6 +1155,7 @@ class P4SwitchCore : public bm::Switch
     uint64_t m_startTimestamp;          //!< Start time of the switch
     std::atomic<int64_t> m_clock{0};    //!< SimulationNow() last read, in time steps
     bool m_threadClocks{false};         //!< the simulator has a clock per thread
+    uint32_t m_nodeId{Simulator::NO_CONTEXT}; //!< ID of the switch's node, if it has one
     bm::TargetParserBasic* m_argParser; //!< Structure of parsers
     std::unique_ptr<MirroringSessions> m_mirroringSessions; //!< Mirroring sessions
 

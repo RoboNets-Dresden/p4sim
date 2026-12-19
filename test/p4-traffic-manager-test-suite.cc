@@ -615,6 +615,7 @@ class TmDisposedTest : public TestCase
         tm->Dispose();
 
         NS_TEST_EXPECT_MSG_EQ(tm->GetNumPorts(), 0, "no ports");
+        NS_TEST_EXPECT_MSG_EQ(tm->GlobalBufferBytes(), 0, "global buffer bytes");
         NS_TEST_EXPECT_MSG_EQ(tm->VoqLength(0, 1, 3), 0, "VOQ length");
         NS_TEST_EXPECT_MSG_EQ(tm->VoqBytes(0, 1, 3), 0, "VOQ bytes");
         NS_TEST_EXPECT_MSG_EQ(tm->InputBufferBytes(0), 0, "input buffer bytes");
@@ -625,6 +626,120 @@ class TmDisposedTest : public TestCase
         tm->NotifyEgressTxComplete(1, TmTxOutcome::TRANSMITTED);
         NS_TEST_EXPECT_MSG_EQ(tm->GetStats().totalReceived, 1, "the statistics stay");
         NS_TEST_EXPECT_MSG_EQ(tm->GetStats().totalTransmitted, 0, "nothing was in flight");
+
+        // It takes no frame either, and does not stop the program for one
+        NS_TEST_EXPECT_MSG_EQ(Enq(tm, 100, 0, 1, 3), false, "no frame is taken");
+        NS_TEST_EXPECT_MSG_EQ(tm->GetStats().totalReceived, 1, "and none is counted");
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 12. The Drop trace of a drop after the dequeue fires with the port free
+//     again, so its sink may dispose of the traffic manager (as a program
+//     that ends its run at the first drop): nothing of the traffic manager
+//     runs after that.
+// ---------------------------------------------------------------------------
+class TmDisposeInDropTraceTest : public TestCase
+{
+  public:
+    TmDisposeInDropTraceTest()
+        : TestCase("TM: the sink of the Drop trace may dispose of the traffic manager")
+    {
+    }
+
+    void DoRun() override
+    {
+        m_tm = MakeTm(4);
+        m_tm->SetAttribute("EventDriven", BooleanValue(true));
+        m_tm->SetAttribute("EgressCompletionDriven", BooleanValue(true));
+        m_tm->TraceConnectWithoutContext("Drop",
+                                         MakeCallback(&TmDisposeInDropTraceTest::OnDrop, this));
+
+        // As in TmPostDequeueDropTest: the datapath does not send the frames
+        P4TrafficManager* datapath = PeekPointer(m_tm);
+        m_tm->SetTransmitCallback([this, datapath](uint32_t out, uint8_t, std::unique_ptr<TmPayload>) {
+            m_handedOut++;
+            Simulator::ScheduleNow(&P4TrafficManager::NotifyEgressTxComplete,
+                                   datapath,
+                                   out,
+                                   TmTxOutcome::DROPPED);
+        });
+        // Two frames for one port: the second one waits for the first
+        Enq(m_tm, 100, 2, 1, 5);
+        Enq(m_tm, 100, 2, 1, 5);
+
+        Simulator::Run();
+
+        NS_TEST_EXPECT_MSG_EQ(m_drops, 1, "the Drop trace fired once");
+        NS_TEST_EXPECT_MSG_EQ(m_handedOut, 1, "the second frame did not leave a disposed TM");
+        NS_TEST_EXPECT_MSG_EQ(m_tm->GetNumPorts(), 0, "disposed");
+        NS_TEST_EXPECT_MSG_EQ(m_tm->GetStats().totalDropped, 1, "the statistics stay");
+
+        m_tm = nullptr;
+        Simulator::Destroy();
+    }
+
+  private:
+    void OnDrop(uint8_t reason, uint32_t, uint32_t, uint8_t, uint32_t)
+    {
+        if (reason == static_cast<uint8_t>(TmDropReason::EGRESS_POST_DEQUEUE_DROP))
+        {
+            m_drops++;
+            m_tm->Dispose();
+        }
+    }
+
+    Ptr<P4TrafficManager> m_tm; ///< the traffic manager
+    uint32_t m_drops{0};        ///< Drop traces with EGRESS_POST_DEQUEUE_DROP
+    uint32_t m_handedOut{0};    ///< frames handed to the datapath
+};
+
+// ---------------------------------------------------------------------------
+// 13. A datapath may report the outcome of a frame from the transmit callback
+//     itself, e.g. one that knows at once that it does not send the frame. The
+//     frame is in flight before the callback runs, so the report counts and
+//     the port serves its next frame. (The frame was marked as in flight after
+//     the callback: the report found none, and the port waited for a second
+//     report that never came.)
+// ---------------------------------------------------------------------------
+class TmCompletionInCallbackTest : public TestCase
+{
+  public:
+    TmCompletionInCallbackTest()
+        : TestCase("TM: the transmit callback may report the frame's outcome itself")
+    {
+    }
+
+    void DoRun() override
+    {
+        Ptr<P4TrafficManager> tm = MakeTm(4);
+        tm->SetAttribute("EventDriven", BooleanValue(true));
+        tm->SetAttribute("EgressCompletionDriven", BooleanValue(true));
+
+        uint32_t handedOut = 0;
+        P4TrafficManager* datapath = PeekPointer(tm);
+        tm->SetTransmitCallback(
+            [&handedOut, datapath](uint32_t out, uint8_t, std::unique_ptr<TmPayload>) {
+                handedOut++;
+                datapath->NotifyEgressTxComplete(out,
+                                                 handedOut == 2 ? TmTxOutcome::DROPPED
+                                                                : TmTxOutcome::TRANSMITTED);
+            });
+        for (int i = 0; i < 3; i++)
+        {
+            Enq(tm, 100, 2, 1, 5);
+        }
+
+        Simulator::Run();
+
+        const auto& s = tm->GetStats();
+        NS_TEST_EXPECT_MSG_EQ(handedOut, 3, "every frame left the traffic manager");
+        NS_TEST_EXPECT_MSG_EQ(s.totalTransmitted, 2, "two frames count as transmitted");
+        NS_TEST_EXPECT_MSG_EQ(s.totalDropped, 1, "one as dropped");
+        NS_TEST_EXPECT_MSG_EQ(s.perPortTxBytes[1], 200, "bytes of the two frames");
+        NS_TEST_EXPECT_MSG_EQ(tm->EgressLength(1, 5), 0, "no frame is left");
+
+        Simulator::Destroy();
     }
 };
 
@@ -648,6 +763,8 @@ class P4TrafficManagerTestSuite : public TestSuite
         AddTestCase(new TmEgressDropTest, P4SIM_TEST_QUICK);
         AddTestCase(new TmPostDequeueDropTest, P4SIM_TEST_QUICK);
         AddTestCase(new TmDisposedTest, P4SIM_TEST_QUICK);
+        AddTestCase(new TmDisposeInDropTraceTest, P4SIM_TEST_QUICK);
+        AddTestCase(new TmCompletionInCallbackTest, P4SIM_TEST_QUICK);
     }
 };
 

@@ -106,6 +106,8 @@ main(int argc, char* argv[])
     cmd.AddValue("voq", "Use the VOQ+fabric datapath (else legacy)", voq);
     cmd.AddValue("passThreshold", "PASS if goodput >= threshold * linkRate", passThreshold);
     cmd.Parse(argc, argv);
+    // Without load the application never sends, and the run does not end
+    NS_ABORT_MSG_IF(offeredFactor <= 0, "--offeredFactor must be above 0");
 
     const uint64_t linkBps = DataRate(linkRate).GetBitRate();
     const uint64_t offeredBps = static_cast<uint64_t>(linkBps * offeredFactor);

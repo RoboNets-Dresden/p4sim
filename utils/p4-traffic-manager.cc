@@ -219,6 +219,8 @@ P4TrafficManager::DoDispose()
     // No ports from here on: a query or a completion signal that comes later
     // finds no valid port, instead of reading the queues freed below
     m_numPorts = 0;
+    m_disposed = true;
+    m_globalBufferBytes = 0; // the frames in the queues go with them
     m_fabricScheduled = false;
     m_egressBusy.clear();
     m_egressEvent.clear();
@@ -323,6 +325,12 @@ P4TrafficManager::EnqueueToVoq(std::unique_ptr<TmPayload> payload,
 {
     NS_LOG_FUNCTION(this << sizeBytes << inPort << outPort << static_cast<uint32_t>(priority));
 
+    if (m_disposed)
+    {
+        // No queue is left to hold the frame, and no datapath to send it
+        NS_LOG_DEBUG("Disposed: " << sizeBytes << "B pkt is not taken");
+        return false;
+    }
     NS_ABORT_MSG_IF(!ValidPort(inPort) || !ValidPort(outPort),
                     "EnqueueToVoq: port index out of range (numPorts=" << m_numPorts << ")");
     NS_ABORT_MSG_IF(!ValidPriority(priority), "EnqueueToVoq: priority must be 0..7");
@@ -672,23 +680,30 @@ P4TrafficManager::EgressServiceEvent(uint32_t outPort)
     m_egressDelayTrace(egressDelay);
     m_totalDelayTrace(totalDelay);
 
-    // Hand the frame to the datapath FIRST; it is counted as transmitted only
-    // after that (self-clocked below, or on the completion signal).
-    if (m_transmitCallback)
-    {
-        m_transmitCallback(outPort, static_cast<uint8_t>(prio), std::move(item.payload));
-    }
-
     if (m_egressCompletionDriven)
     {
         // Completion-driven: the datapath (PHY/MAC) decides when the frame has
         // finished serialising and calls NotifyEgressTxComplete(), which counts
         // it and serves the next frame.  The port stays marked busy meanwhile.
+        // The frame is in flight before the datapath gets it: a datapath that
+        // knows at once that it does not send the frame may report so from
+        // the callback, and the port must not wait for a second report.
         m_egressInFlight[outPort] = true;
         m_inFlightBytes[outPort] = sizeBytes;
         m_inFlightPrio[outPort] = static_cast<uint8_t>(prio);
         m_inFlightIn[outPort] = inPort;
+        if (m_transmitCallback)
+        {
+            m_transmitCallback(outPort, static_cast<uint8_t>(prio), std::move(item.payload));
+        }
         return;
+    }
+
+    // Hand the frame to the datapath FIRST; it is counted as transmitted only
+    // after that.
+    if (m_transmitCallback)
+    {
+        m_transmitCallback(outPort, static_cast<uint8_t>(prio), std::move(item.payload));
     }
 
     // Self-clocked: count the frame as transmitted and re-arm after this port's
@@ -717,13 +732,15 @@ P4TrafficManager::NotifyEgressTxComplete(uint32_t outPort, TmTxOutcome outcome)
     }
 
     const uint8_t prio = m_inFlightPrio[outPort];
+    const uint32_t inPort = m_inFlightIn[outPort];
+    const uint32_t sizeBytes = m_inFlightBytes[outPort];
     switch (outcome)
     {
     case TmTxOutcome::TRANSMITTED:
         // The frame reached the wire: count it toward the transmit totals.
         m_stats.totalTransmitted++;
         m_stats.perPriorityTransmitted[prio]++;
-        m_stats.perPortTxBytes[outPort] += m_inFlightBytes[outPort];
+        m_stats.perPortTxBytes[outPort] += sizeBytes;
         break;
     case TmTxOutcome::RECIRCULATED:
         // The frame went back to ingress rather than onto the wire.  Count it
@@ -739,12 +756,6 @@ P4TrafficManager::NotifyEgressTxComplete(uint32_t outPort, TmTxOutcome outcome)
         NS_LOG_WARN("Egress frame not sent on port " << outPort << " (dropped after dequeue)");
         m_stats.totalDropped++;
         m_stats.dropsByReason[static_cast<size_t>(TmDropReason::EGRESS_POST_DEQUEUE_DROP)]++;
-        // As every other drop: the Drop trace sees what totalDropped counts
-        m_dropTrace(static_cast<uint8_t>(TmDropReason::EGRESS_POST_DEQUEUE_DROP),
-                    m_inFlightIn[outPort],
-                    outPort,
-                    prio,
-                    m_inFlightBytes[outPort]);
         break;
     }
 
@@ -755,6 +766,18 @@ P4TrafficManager::NotifyEgressTxComplete(uint32_t outPort, TmTxOutcome outcome)
     // the next EgressServiceEvent clears it if the port has drained.
     m_egressEvent[outPort] =
         Simulator::ScheduleNow(&P4TrafficManager::EgressServiceEvent, this, outPort);
+
+    if (outcome == TmTxOutcome::DROPPED)
+    {
+        // As every other drop: the Drop trace sees what totalDropped counts.
+        // It fires last, with the port free again: a sink may ask for the
+        // state of the port, or dispose of the traffic manager
+        m_dropTrace(static_cast<uint8_t>(TmDropReason::EGRESS_POST_DEQUEUE_DROP),
+                    inPort,
+                    outPort,
+                    prio,
+                    sizeBytes);
+    }
 }
 
 // ---------------------------------------------------------------------------

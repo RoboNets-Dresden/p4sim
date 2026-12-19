@@ -211,7 +211,8 @@ bmv2_usable() {
 # the member port of a LAG (McIn::hash in simple_pre.h), which 1.15.8 added
 # (CMakeLists.txt checks the same)
 bmv2_new_enough() {
-    grep -qs 'uint64_t hash' /usr/local/include/bm/bm_sim/simple_pre.h
+    # by the member's name, whatever its type; an older header has no "hash"
+    grep -Eqs '[[:space:]]hash[[:space:]]*[{=;]' /usr/local/include/bm/bm_sim/simple_pre.h
 }
 # 0 if BMv2 must be built: BMV2_REBUILD=1, or neither this script's BMv2 nor
 # another usable BMv2 is installed in /usr/local. A usable BMv2 that is too old

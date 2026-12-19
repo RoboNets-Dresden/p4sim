@@ -391,6 +391,7 @@ class P4TrafficManager : public Object
     int SelectEgressPriority(uint32_t outPort) const;
 
     uint32_t m_numPorts{0};
+    bool m_disposed{false}; ///< DoDispose() ran: no queue is left
 
     /// Event-driven mode flag (attribute "EventDriven"); see class doc.
     bool m_eventDriven{false};

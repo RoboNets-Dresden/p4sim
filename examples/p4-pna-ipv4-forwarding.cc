@@ -281,6 +281,8 @@ main(int argc, char* argv[])
     NodeContainer switchNodes = topoReader->GetSwitchNodeContainer();
     const uint32_t hostNum = terminals.GetN();
     const uint32_t switchNum = switchNodes.GetN();
+    NS_ABORT_MSG_IF(clientIndex >= hostNum || serverIndex >= hostNum,
+                    "--clientIndex and --serverIndex must be hosts, 0 to " << hostNum - 1);
     NS_LOG_INFO("Hosts: " << hostNum << "  Switches: " << switchNum);
 
     // ---- link installation ----

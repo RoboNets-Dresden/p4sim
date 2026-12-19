@@ -61,6 +61,52 @@ namespace ns3
 NS_LOG_COMPONENT_DEFINE("P4SwitchNetDevice");
 NS_OBJECT_ENSURE_REGISTERED(P4SwitchNetDevice);
 
+namespace
+{
+
+/// What a frame for \p dst is to the device with \p address, as CsmaNetDevice
+/// tells its promiscuous callback
+NetDevice::PacketType
+PacketTypeFor(const Mac48Address& dst, const Mac48Address& address)
+{
+    if (dst.IsBroadcast())
+    {
+        return NetDevice::PACKET_BROADCAST;
+    }
+    if (dst.IsGroup())
+    {
+        return NetDevice::PACKET_MULTICAST;
+    }
+    return dst == address ? NetDevice::PACKET_HOST : NetDevice::PACKET_OTHERHOST;
+}
+
+/// The promiscuous callback of a P4 switch gets a frame as that of a
+/// CsmaNetDevice does, in NIC mode and with a P4 program, on a
+/// switched-Ethernet port and on a bridge port: without the Ethernet header,
+/// which \p frame has, and with what it is to the device
+void
+PassToPromiscuous(const NetDevice::PromiscReceiveCallback& callback,
+                  Ptr<NetDevice> device,
+                  Ptr<const Packet> frame,
+                  const EthernetHeader& eth)
+{
+    if (callback.IsNull())
+    {
+        return;
+    }
+    Ptr<Packet> stripped = frame->Copy();
+    EthernetHeader header;
+    stripped->RemoveHeader(header);
+    callback(device,
+             stripped,
+             eth.GetLengthType(),
+             eth.GetSource(),
+             eth.GetDestination(),
+             PacketTypeFor(eth.GetDestination(), Mac48Address::ConvertFrom(device->GetAddress())));
+}
+
+} // namespace
+
 // ---------------------------------------------------------------------------
 // TypeId
 // ---------------------------------------------------------------------------
@@ -743,44 +789,26 @@ P4SwitchNetDevice::Receive(Ptr<Packet> packet, Ptr<SwitchedEthernetChannel> chan
         // them without the Ethernet header. The protocol stack would take a
         // frame for another address, which a switch that floods sends to
         // every port, for its own.
-        PacketType packetType = PACKET_OTHERHOST;
-        if (dst48.IsBroadcast())
-        {
-            packetType = PACKET_BROADCAST;
-        }
-        else if (dst48.IsGroup())
-        {
-            packetType = PACKET_MULTICAST;
-        }
-        else if (dst48 == m_address)
-        {
-            packetType = PACKET_HOST;
-        }
-        Ptr<Packet> stripped = packet->Copy();
-        EthernetHeader hdr;
-        stripped->RemoveHeader(hdr);
-
-        if (!m_promiscRxCallback.IsNull())
-        {
-            m_promiscRxCallback(this, stripped->Copy(), proto, src48, dst48, packetType);
-        }
-        if (packetType != PACKET_OTHERHOST)
+        PassToPromiscuous(m_promiscRxCallback, this, packet, eth);
+        if (PacketTypeFor(dst48, m_address) != PACKET_OTHERHOST)
         {
             m_snifferTrace(packet);
             m_macRxTrace(packet);
             if (!m_rxCallback.IsNull())
             {
+                Ptr<Packet> stripped = packet->Copy();
+                EthernetHeader hdr;
+                stripped->RemoveHeader(hdr);
                 m_rxCallback(this, stripped, proto, src48);
             }
         }
         return;
     }
 
-    // Promiscuous sniffer (e.g. pcap): fire for every frame.
-    if (!m_promiscRxCallback.IsNull())
-    {
-        m_promiscRxCallback(this, packet, proto, src48, dst48, PACKET_OTHERHOST);
-    }
+    // With a P4 program the promiscuous callback gets every frame too, as in
+    // NIC mode and as for the frames of a bridge port: a copy without the
+    // Ethernet header. The frame itself goes on into the program.
+    PassToPromiscuous(m_promiscRxCallback, this, packet, eth);
 
     // Switch mode: the ingress port is the one attached to this channel in this
     // slot. (The other end may be a host device, which is not a P4SwitchNetDevice.)
@@ -820,15 +848,9 @@ P4SwitchNetDevice::ReceiveHeaders(Ptr<Packet> packet,
     NS_LOG_FUNCTION(this << packet << slot << firstBit);
     EthernetHeader eth;
     packet->PeekHeader(eth);
-    if (!m_promiscRxCallback.IsNull())
-    {
-        m_promiscRxCallback(this,
-                            packet,
-                            eth.GetLengthType(),
-                            eth.GetSource(),
-                            eth.GetDestination(),
-                            PACKET_OTHERHOST);
-    }
+    // As Receive(), but now, when the decision bytes have arrived: the last
+    // bit of the frame is still on its way
+    PassToPromiscuous(m_promiscRxCallback, this, packet, eth);
     for (uint32_t i = 0; i < m_portChannels.size(); ++i)
     {
         if (m_portChannels[i] == channel && m_portDeviceIds[i] == slot)
@@ -1296,9 +1318,15 @@ P4SwitchNetDevice::ReceiveFromDevice(Ptr<NetDevice> incomingPort,
     Mac48Address src48 = Mac48Address::ConvertFrom(src);
     Mac48Address dst48 = Mac48Address::ConvertFrom(dst);
 
+    // The frame comes without its Ethernet header. What it is to this device
+    // follows from its destination as the port device reports it, not from
+    // the packet type of the port, which is relative to the port's address.
+    // (A port that reports its own address in place of the frame's, as a
+    // CustomP2PNetDevice that uses a custom header does, makes every frame
+    // one for that port.)
     if (!m_promiscRxCallback.IsNull())
     {
-        m_promiscRxCallback(this, packet, protocol, src48, dst48, PACKET_OTHERHOST);
+        m_promiscRxCallback(this, packet, protocol, src48, dst48, PacketTypeFor(dst48, m_address));
     }
 
     // The port device has removed the frame's Ethernet header, and the P4

@@ -175,6 +175,7 @@ main(int argc, char* argv[])
     cmd.AddValue("bulkRate", "Data rate of the bulk flow", bulkRate);
     cmd.AddValue("seconds", "How long the flows send", seconds);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_IF(seconds <= 0, "--seconds must be above 0");
 
     std::string p4Dir = GetP4ExamplePath() + "/queueing";
     NodeContainer hosts;

@@ -73,6 +73,45 @@ CountFrame(uint32_t* count, Ptr<const Packet>)
     (*count)++;
 }
 
+/// What a promiscuous callback got for a frame
+struct PromiscuousFrame
+{
+    NetDevice::PacketType type; ///< what the frame is to the device
+    uint16_t protocol;          ///< its EtherType
+    Mac48Address from;          ///< its source
+    Mac48Address to;            ///< its destination
+    std::vector<uint8_t> bytes; ///< the packet: the frame without its Ethernet header
+};
+
+/// Records a frame in the promiscuous callback
+bool
+RecordPromiscuous(std::vector<PromiscuousFrame>* frames,
+                  Ptr<NetDevice>,
+                  Ptr<const Packet> packet,
+                  uint16_t protocol,
+                  const Address& from,
+                  const Address& to,
+                  NetDevice::PacketType type)
+{
+    std::vector<uint8_t> bytes(packet->GetSize());
+    packet->CopyData(bytes.data(), bytes.size());
+    frames->push_back(
+        {type, protocol, Mac48Address::ConvertFrom(from), Mac48Address::ConvertFrom(to), bytes});
+    return true;
+}
+
+/// \return the payload of the test frames whose content is checked: no two bytes in a row alike
+std::vector<uint8_t>
+PatternPayload()
+{
+    std::vector<uint8_t> bytes(PAYLOAD);
+    for (uint32_t i = 0; i < PAYLOAD; i++)
+    {
+        bytes[i] = static_cast<uint8_t>(i % 251 + 1);
+    }
+    return bytes;
+}
+
 /**
  * A SimpleNetDevice with a PhyTxDrop trace but no PhyTxEnd, as P4sim's
  * SwitchedEthernetHostDevice: it reports the frames it drops, not the end of
@@ -984,6 +1023,144 @@ class BridgePortRefusedTestCase : public TestCase
     }
 };
 
+/**
+ * The promiscuous callback of a P4 switch with a P4 program gets every frame
+ * that arrives, as that of a CsmaNetDevice and of the switch in NIC mode
+ * (switched-ethernet-host): without the Ethernet header, with the frame's
+ * EtherType and addresses, and with what the frame is to the switch's address.
+ * The frame itself goes on into the program unchanged. Host 0 (switched
+ * Ethernet, port 0) and host 1 (CSMA, a bridge port, port 1) each send a frame
+ * to host 1, a broadcast, a frame to the switch and a multicast; the program
+ * sends the frames for host 1 to port 1 and drops the others. (The frames of
+ * the switched-Ethernet port came with the header, those of the bridge port
+ * without it, and all of them as PACKET_OTHERHOST.)
+ */
+class SwitchPromiscuousTestCase : public TestCase
+{
+  public:
+    SwitchPromiscuousTestCase()
+        : TestCase("The promiscuous callback of a switch gets every frame, with its packet type")
+    {
+    }
+
+  private:
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+
+    /// Check what a promiscuous callback got for a frame
+    void Check(const PromiscuousFrame& frame,
+               NetDevice::PacketType type,
+               Mac48Address from,
+               Mac48Address to,
+               const std::string& what)
+    {
+        NS_TEST_EXPECT_MSG_EQ(frame.type, type, what << ": packet type");
+        NS_TEST_EXPECT_MSG_EQ(frame.protocol, 0x88b5, what << ": protocol");
+        NS_TEST_EXPECT_MSG_EQ(frame.from, from, what << ": source");
+        NS_TEST_EXPECT_MSG_EQ(frame.to, to, what << ": destination");
+        NS_TEST_EXPECT_MSG_EQ(frame.bytes.size(), PAYLOAD, what << ": size without the header");
+        NS_TEST_EXPECT_MSG_EQ((frame.bytes == PatternPayload()), true, what << ": payload");
+    }
+
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        Ptr<Node> switchNode = CreateObject<Node>();
+        Ptr<Node> node0 = CreateObject<Node>();
+        Ptr<Node> node1 = CreateObject<Node>();
+
+        Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+        sw->SetAttribute("P4SwitchArch", UintegerValue(P4SWITCH_ARCH_V1MODEL));
+        sw->SetAttribute(
+            "JsonPath",
+            StringValue(CreateDataDirFilename("p4src/egress_ports/egress_ports_v1model.json")));
+        sw->SetAttribute("FlowTablePath", StringValue(""));
+        switchNode->AddDevice(sw);
+
+        const Mac48Address address0("00:00:00:00:00:10");
+        const Mac48Address address1("00:00:00:00:00:01"); // the program: to port 1
+        Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+        sw->Attach(channel);
+        Ptr<SwitchedEthernetHostDevice> host0 = CreateObject<SwitchedEthernetHostDevice>();
+        host0->SetAddress(address0);
+        node0->AddDevice(host0);
+        host0->Attach(channel);
+
+        CsmaHelper csma;
+        NetDeviceContainer csmaDevs = csma.Install(NodeContainer(switchNode, node1));
+        sw->AddBridgePort(csmaDevs.Get(0));
+        Ptr<NetDevice> host1 = csmaDevs.Get(1);
+        host1->SetAddress(address1);
+
+        const Mac48Address address("00:00:00:00:00:aa");
+        sw->SetAddress(address);
+        std::vector<PromiscuousFrame> frames;
+        sw->SetPromiscReceiveCallback(MakeBoundCallback(&RecordPromiscuous, &frames));
+        std::vector<PromiscuousFrame> atHost1;
+        host1->SetPromiscReceiveCallback(MakeBoundCallback(&RecordPromiscuous, &atHost1));
+        sw->Initialize();
+
+        // The callback gets a frame as it arrives, whatever the program does
+        // with it: it sends the first one to port 1, also when it came from
+        // there, and drops the others
+        const Mac48Address destinations[] = {address1,
+                                             Mac48Address::GetBroadcast(),
+                                             address,
+                                             Mac48Address::GetMulticast(Ipv4Address("239.1.1.1"))};
+        const std::vector<uint8_t> payload = PatternPayload();
+        Time at = MilliSeconds(1);
+        for (const Ptr<NetDevice>& host : {Ptr<NetDevice>(host0), host1})
+        {
+            for (const Mac48Address& destination : destinations)
+            {
+                Simulator::Schedule(at, [host, destination, payload]() {
+                    host->Send(Create<Packet>(payload.data(), payload.size()),
+                               destination,
+                               0x88b5);
+                });
+                at += MilliSeconds(1);
+            }
+        }
+        Simulator::Stop(at + MilliSeconds(10));
+        Simulator::Run();
+
+        const NetDevice::PacketType types[] = {NetDevice::PACKET_OTHERHOST,
+                                               NetDevice::PACKET_BROADCAST,
+                                               NetDevice::PACKET_HOST,
+                                               NetDevice::PACKET_MULTICAST};
+        NS_TEST_EXPECT_MSG_EQ(frames.size(), 8, "Frames to the promiscuous callback");
+        for (size_t i = 0; i < frames.size() && i < 8; i++)
+        {
+            std::ostringstream what;
+            what << (i < 4 ? "switched-Ethernet port" : "bridge port") << ", frame " << i % 4;
+            Check(frames[i],
+                  types[i % 4],
+                  i < 4 ? address0 : address1,
+                  destinations[i % 4],
+                  what.str());
+        }
+
+        // The frame that went on into the program is the one that arrived: the
+        // callback got a copy without the header, the program the frame with it
+        NS_TEST_EXPECT_MSG_EQ(atHost1.size(), 2, "Frames that the switch sent to host 1");
+        if (atHost1.size() == 2) // a test goes on after a failure
+        {
+            Check(atHost1[0],
+                  NetDevice::PACKET_HOST,
+                  address0,
+                  address1,
+                  "host 1, the frame of the switched-Ethernet port");
+            Check(atHost1[1],
+                  NetDevice::PACKET_HOST,
+                  address1,
+                  address1,
+                  "host 1, the frame of the bridge port");
+        }
+    }
+};
+
 static class P4BridgePortTestSuite : public TestSuite
 {
   public:
@@ -1009,5 +1186,6 @@ static class P4BridgePortTestSuite : public TestSuite
         AddTestCase(new BridgePortLinkDownTestCase(true, 2), P4SIM_TEST_QUICK);
         AddTestCase(new BridgePortCsmaDetachedTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new BridgePortRefusedTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new SwitchPromiscuousTestCase(), P4SIM_TEST_QUICK);
     }
 } g_p4BridgePortTestSuite;

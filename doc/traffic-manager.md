@@ -105,13 +105,19 @@ At start-up the core creates the TM for the number of ports, sets `PortRate` to
 the `DataRate` of port 0's channel, connects the `TransmitCallback` to its send
 path, and sets `EventDriven` and `EgressCompletionDriven`. It disposes of the TM
 before it is destroyed itself. A disposed TM has no ports: a program that still
-holds a `Ptr` to it can read its statistics, and its queue queries return 0.
+holds a `Ptr` to it can read its statistics, its queue queries return 0, and
+`EnqueueToVoq()` takes no frame and returns `false`.
 
 ## 4. Attributes
 
 Attributes of `ns3::P4TrafficManager`. Buffer limits are in bytes; 0 means no
 limit. Those that the core does not set can be changed with
 `Config::SetDefault()`.
+
+A frame counts with the length that it had when it arrived at the switch: the
+whole Ethernet frame, `standard_metadata.packet_length` in the program. The
+limits and `perPortTxBytes` use this length. A program that adds or removes
+headers sends frames of another length, which the TM does not see.
 
 | Attribute | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -147,7 +153,7 @@ applies on this path; the three delays above are the TM's own and add to it.
 | `totalDropped` | dropped for any reason |
 | `dropsByReason[6]` | drops per `TmDropReason` |
 | `perPriorityTransmitted[8]` | transmitted per priority |
-| `perPortTxBytes[]` | bytes transmitted per output port |
+| `perPortTxBytes[]` | bytes transmitted per output port, each frame with the length it arrived with (section 4) |
 | `AvgVoqDelay`, `AvgEgressDelay`, `AvgTotalDelay`, `maxQueueingDelay` | queueing delays |
 
 Trace sources: `VoqEnqueue`, `VoqDequeue`, `EgressEnqueue`, `EgressDequeue`,
@@ -166,10 +172,12 @@ admitted, 6 is reported by the core after the dequeue:
 
 ## 6. Tests and examples
 
-`./test.py -s p4-traffic-manager` runs 11 unit tests of the TM alone: enqueue and
+`./test.py -s p4-traffic-manager` runs 13 unit tests of the TM alone: enqueue and
 dequeue, priority scheduling, VOQs that share an output, fabric matching, buffer
 drops, delay measurement, event-driven drain, egress strict priority, egress
-drops, the `Drop` trace of a drop after the dequeue and a disposed TM. The
+drops, the `Drop` trace of a drop after the dequeue, a disposed TM, a TM that the
+sink of its `Drop` trace disposes of and a datapath that reports a frame's
+outcome from the transmit callback. The
 three examples below check their results and exit with 1 if one is
 wrong; `test.py` runs them with their defaults. Each run starts one simulation,
 because BMv2 cannot be initialised twice in a process.
@@ -205,10 +213,10 @@ port, each at 0.7 times the port's line rate. The `qos` program gives UDP port
 | Flow | Offered | Delivered |
 | --- | --- | --- |
 | HIGH (priority 3) | 70 Mbps | 67.26 Mbps (96.1 %) |
-| LOW (priority 1) | 70 Mbps | 29.57 Mbps |
+| LOW (priority 1) | 70 Mbps | 29.51 Mbps |
 
 HIGH keeps almost all of its load, LOW gets what is left, and the TM drops the
-692 frames that do not fit into the egress buffer (`--egressBufferBytes`, 65536 by default).
+693 frames that do not fit into the egress buffer (`--egressBufferBytes`, 65536 by default).
 
 ## 7. Files
 

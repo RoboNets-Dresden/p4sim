@@ -81,6 +81,7 @@ main(int argc, char* argv[])
     cmd.AddValue("rate", "Data rate of each flow", rate);
     cmd.AddValue("seconds", "How long the flows send", seconds);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_IF(seconds <= 0, "--seconds must be above 0");
     NS_ABORT_MSG_IF(scheduler != "pifo" && scheduler != "strict",
                     "--scheduler must be pifo or strict");
     bool pifo = scheduler == "pifo";

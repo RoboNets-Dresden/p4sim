@@ -79,15 +79,24 @@ endif()
 # (McSimplePre::McIn::hash), which 1.15.8 added. Without it P4sim does not
 # compile, so an older BMv2 stops the configuration here, with its version. The
 # header tells, not the pkg-config version: set_pkg_config_env.sh writes one
-# number for every BMv2.
+# number for every BMv2. It tells by the name of the member, whatever type a
+# later BMv2 gives it.
 if(bm_INCLUDEDIR)
   set(bm_include_dir "${bm_INCLUDEDIR}")
 else()
-  set(bm_include_dir "/usr/local/include/bm")
+  # pkg-config does not know BMv2: the header that CMake finds, in the
+  # prefixes of CMAKE_PREFIX_PATH before /usr/local
+  unset(p4sim_bm_header_dir CACHE)
+  find_path(p4sim_bm_header_dir bm_sim/simple_pre.h PATH_SUFFIXES bm)
+  if(p4sim_bm_header_dir)
+    set(bm_include_dir "${p4sim_bm_header_dir}")
+  else()
+    set(bm_include_dir "/usr/local/include/bm")
+  endif()
 endif()
 if(EXISTS "${bm_include_dir}/bm_sim/simple_pre.h")
   file(READ "${bm_include_dir}/bm_sim/simple_pre.h" bm_simple_pre)
-  if(NOT bm_simple_pre MATCHES "uint64_t hash")
+  if(NOT bm_simple_pre MATCHES "struct McIn[^}]*[ \t]hash[ \t]*[{=;]")
     set(bm_found_version "an unknown version")
     if(EXISTS "${bm_include_dir}/config.h")
       file(STRINGS "${bm_include_dir}/config.h" bm_version_line

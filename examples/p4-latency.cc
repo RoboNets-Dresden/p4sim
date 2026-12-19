@@ -189,6 +189,7 @@ main(int argc, char* argv[])
     CommandLine cmd;
     cmd.AddValue("seconds", "How long host0 sends in each run", seconds);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_IF(seconds <= 0, "--seconds must be above 0");
 
     const Scenario scenarios[] = {
         {"1 base", Seconds(0), MicroSeconds(1), "1Gbps", "50Mbps"},

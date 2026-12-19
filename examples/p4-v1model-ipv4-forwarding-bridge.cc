@@ -270,6 +270,8 @@ main(int argc, char* argv[])
     cmd.AddValue("model", "Switch model: 0=P4 V1Model, 1=NS-3 bridge baseline", model);
     cmd.AddValue("pcap", "Enable PCAP packet capture (true/false)", enablePcap);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_IF(flowDuration <= 0 || simDuration <= 0,
+                    "--flowDuration and --simDuration must be above 0");
 
     if (channelType != "p2p" && channelType != "csma")
     {
@@ -310,6 +312,9 @@ main(int argc, char* argv[])
 
     const unsigned int hostNum = terminals.GetN();
     const unsigned int switchNum = switchNode.GetN();
+    NS_ABORT_MSG_IF(clientIndex >= hostNum || serverIndex >= hostNum || clientIndex == serverIndex,
+                    "--clientIndex and --serverIndex must be two different hosts, 0 to "
+                        << hostNum - 1);
     NS_LOG_INFO("*** Host number: " << hostNum << ", Switch number: " << switchNum);
 
     // set default network link parameter

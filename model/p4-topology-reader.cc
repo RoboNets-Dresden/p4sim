@@ -26,6 +26,7 @@
 #include <climits>
 #include <cstdint>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <vector>
 
@@ -33,6 +34,15 @@ namespace ns3
 {
 
 NS_LOG_COMPONENT_DEFINE("P4TopologyReader");
+
+/// A line that fails a file which earlier versions read, without that line's
+/// content: say why also to a user who runs without the log
+#define P4_TOPOLOGY_REFUSE(msg)                                                                    \
+    do                                                                                             \
+    {                                                                                              \
+        NS_LOG_ERROR(msg);                                                                         \
+        std::cerr << "P4TopologyReader: " << GetFileName() << ": " << msg << std::endl;            \
+    } while (false)
 
 NS_OBJECT_ENSURE_REGISTERED(P4TopologyReader);
 
@@ -316,6 +326,22 @@ P4TopologyReader::Read()
         return false;
     }
 
+    // Nothing follows the sections that the first line declares. A link beyond
+    // its link count would be left out silently: in a file without switches,
+    // or after the network functions of all of them
+    while (getline(fileStream, line))
+    {
+        if (line.find_first_not_of(" \t\r\n\f\v") != std::string::npos)
+        {
+            P4_TOPOLOGY_REFUSE("a line after the " << linkNum << " links and the network functions "
+                                                  << "of the " << switchNum
+                                                  << " switches that the first line declares: "
+                                                  << line);
+            PrintHelp();
+            return false;
+        }
+    }
+
     // The file is right: create the nodes of the links in their order, and
     // number the ports of each node
     for (LinkInfo& link_info : links)
@@ -437,9 +463,9 @@ P4TopologyReader::ReadSwitchNetworkFunctions(std::ifstream& fileStream, int swit
         std::string more;
         if (lineStream >> more)
         {
-            NS_LOG_ERROR("More than a switch index and a network function in the line (a link "
-                         "beyond the link count of the first line?): "
-                         << line);
+            P4_TOPOLOGY_REFUSE("more than a switch index and a network function in the line (a "
+                               "link beyond the link count of the first line?): "
+                               << line);
             return false;
         }
 
@@ -523,6 +549,7 @@ P4TopologyReader::PrintHelp() const
   2. Verify each link line follows the correct format and values are valid.
   3. Ensure all switches and hosts mentioned in the link definitions are accounted for.
   4. Make sure the file is not missing switch network functions if they are required.
+  5. Nothing but blank lines follows the links and the network functions.
   =====================================================
   */
 
@@ -575,6 +602,7 @@ P4TopologyReader::PrintHelp() const
                  "for.\n";
     std::cout
         << "4. Make sure the file is not missing switch network functions if they are required.\n";
+    std::cout << "5. Nothing but blank lines follows the links and the network functions.\n";
     std::cout << "=====================================================\n";
 }
 

@@ -173,6 +173,7 @@ main(int argc, char* argv[])
                  "in a hardware switch; 128: like the transmit buffer of simple_switch)",
                  transfer);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_IF(seconds <= 0, "--seconds must be above 0");
     const DataRate linkRate(rate);
     const DataRate hostRate("1Gbps");
 

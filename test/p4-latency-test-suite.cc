@@ -1099,6 +1099,147 @@ class CutThroughScenarioTestCase : public TestCase
 
 /**
  * \ingroup p4sim-tests
+ * The promiscuous callback of a cut-through switch gets every frame once, when
+ * the frame's decision bytes have arrived: without the Ethernet header, with
+ * the frame's EtherType and addresses, and with what the frame is to the
+ * switch's address, as that of a store-and-forward switch (p4-bridge-port).
+ * The frame itself goes on unchanged. Hosts A, B and C each send a broadcast,
+ * so the switch learns them; then A sends a frame to B, and C one to the
+ * switch.
+ */
+class CutThroughPromiscuousTestCase : public TestCase
+{
+  public:
+    CutThroughPromiscuousTestCase()
+        : TestCase("The promiscuous callback of a cut-through switch gets every frame once")
+    {
+    }
+
+  private:
+    /// What the promiscuous callback got for a frame
+    struct Frame
+    {
+        Time at;                    ///< when
+        NetDevice::PacketType type; ///< what the frame is to the switch
+        uint32_t bytes;             ///< the size of the packet
+        uint16_t protocol;          ///< the frame's EtherType
+        Mac48Address from;          ///< its source
+        Mac48Address to;            ///< its destination
+    };
+
+    /// The promiscuous callback of the switch
+    bool Receive(Ptr<NetDevice>,
+                 Ptr<const Packet> packet,
+                 uint16_t protocol,
+                 const Address& from,
+                 const Address& to,
+                 NetDevice::PacketType type)
+    {
+        m_frames.push_back({Simulator::Now(),
+                            type,
+                            packet->GetSize(),
+                            protocol,
+                            Mac48Address::ConvertFrom(from),
+                            Mac48Address::ConvertFrom(to)});
+        return true;
+    }
+
+    /// Check frame \p i of the callback
+    void Check(size_t i,
+               NetDevice::PacketType type,
+               uint32_t frameBytes,
+               Mac48Address from,
+               Mac48Address to)
+    {
+        const Frame& frame = m_frames[i];
+        NS_TEST_EXPECT_MSG_EQ(frame.type, type, "Frame " << i << ": packet type");
+        NS_TEST_EXPECT_MSG_EQ(frame.bytes, frameBytes - 14, "Frame " << i << ": header left on");
+        NS_TEST_EXPECT_MSG_EQ(frame.protocol, ETHERTYPE, "Frame " << i << ": protocol");
+        NS_TEST_EXPECT_MSG_EQ(frame.from, from, "Frame " << i << ": source");
+        NS_TEST_EXPECT_MSG_EQ(frame.to, to, "Frame " << i << ": destination");
+    }
+
+    void DoRun() override
+    {
+        std::shared_ptr<const TargetProfile> profile = TargetProfile::Load("cut-through-reference");
+        Setup setup;
+        setup.json = "cut_through/l2_switch_v1model.json";
+        setup.flowTable = "cut_through/flowtable_3ports.txt";
+        setup.profile = "cut-through-reference";
+        setup.ports = 3;
+        setup.learning = true;
+        Network net = Build(setup);
+        const Mac48Address address("00:00:00:00:00:aa");
+        net.sw->SetAddress(address);
+        net.sw->SetPromiscReceiveCallback(
+            MakeCallback(&CutThroughPromiscuousTestCase::Receive, this));
+        std::vector<Received> delivered;
+        RecordAll(net, &delivered);
+
+        const uint32_t broadcastBytes = 64 - FCS_BYTES;
+        const uint32_t frameBytes = 1000;
+        for (uint32_t i = 0; i < setup.ports; i++)
+        {
+            Simulator::Schedule(MilliSeconds(1) + MicroSeconds(100 * i),
+                                &SendFrame,
+                                net.hosts[i],
+                                Mac48Address::GetBroadcast(),
+                                broadcastBytes);
+        }
+        const Time t0 = MilliSeconds(10);
+        Simulator::Schedule(t0, &SendFrame, net.hosts[0], HostMac(1), frameBytes);
+        Simulator::Schedule(t0 + MilliSeconds(1), &SendFrame, net.hosts[2], address, frameBytes);
+        Simulator::Stop(t0 + MilliSeconds(2));
+        Simulator::Run();
+        Simulator::Destroy();
+
+        NS_TEST_EXPECT_MSG_EQ(m_frames.size(), 5, "Frames to the promiscuous callback");
+        if (m_frames.size() != 5)
+        {
+            return; // a test goes on after a failure
+        }
+        for (uint32_t i = 0; i < setup.ports; i++)
+        {
+            Check(i,
+                  NetDevice::PACKET_BROADCAST,
+                  broadcastBytes,
+                  HostMac(i),
+                  Mac48Address::GetBroadcast());
+        }
+        Check(3, NetDevice::PACKET_OTHERHOST, frameBytes, HostMac(0), HostMac(1));
+        Check(4, NetDevice::PACKET_HOST, frameBytes, HostMac(2), address);
+
+        // The callback has the frame when the switch decides: after the
+        // preamble and the destination address, long before the last bit
+        DataRate rate(setup.rate);
+        NS_TEST_EXPECT_MSG_EQ(m_frames[3].at - t0,
+                              rate.CalculateBytesTxTime(profile->decisionHeaderBytes),
+                              "When the callback got the frame of A");
+
+        // B gets the frame of A as A sent it
+        std::vector<Received> atB;
+        for (const Received& f : delivered)
+        {
+            if (f.dst == HostMac(1))
+            {
+                atB.push_back(f);
+            }
+        }
+        NS_TEST_EXPECT_MSG_EQ(atB.size(), 1, "Frames for B that left the switch");
+        if (atB.size() != 1)
+        {
+            return;
+        }
+        NS_TEST_EXPECT_MSG_EQ(atB[0].port, 1, "The port of the frame for B");
+        NS_TEST_EXPECT_MSG_EQ(atB[0].bytes, frameBytes, "The size of the frame for B");
+        NS_TEST_EXPECT_MSG_EQ(atB[0].src, HostMac(0), "The source of the frame for B");
+    }
+
+    std::vector<Frame> m_frames; ///< what the callback got
+};
+
+/**
+ * \ingroup p4sim-tests
  * The learning table of the cut-through reference (data plane): an entry is
  * there for the next frame; 4 entries (the profile's capacity, or the size of
  * the P4 table), a new address replaces the one refreshed least recently;
@@ -2922,6 +3063,7 @@ static class P4LatencyTestSuite : public TestSuite
                     P4SIM_TEST_QUICK);
         AddTestCase(new CutThroughScenarioTestCase("C9", 3, {{0, "A", 64, 0}}, {}),
                     P4SIM_TEST_QUICK);
+        AddTestCase(new CutThroughPromiscuousTestCase(), P4SIM_TEST_QUICK);
 
         AddTestCase(new LearningLimitsTestCase(false), P4SIM_TEST_QUICK);
         AddTestCase(new LearningLimitsTestCase(true), P4SIM_TEST_QUICK);

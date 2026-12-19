@@ -112,6 +112,8 @@ main(int argc, char* argv[])
     cmd.AddValue("egressBufferBytes", "Per-output egress buffer limit in bytes (0 = unlimited)", egressBufferBytes);
     cmd.AddValue("protectThreshold", "HIGH must retain >= this fraction of its offered load", protectThreshold);
     cmd.Parse(argc, argv);
+    // Without load the applications never send, and the run does not end
+    NS_ABORT_MSG_IF(perFlowFactor <= 0, "--perFlowFactor must be above 0");
 
     const uint64_t egressBps = DataRate(egressLink).GetBitRate();
     const uint64_t perFlowBps = static_cast<uint64_t>(egressBps * perFlowFactor);

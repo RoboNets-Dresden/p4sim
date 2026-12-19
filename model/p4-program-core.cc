@@ -352,6 +352,13 @@ TryReservePort(int port)
 int
 AllocateThriftPort(uint16_t requested, int switchId)
 {
+    // The switches of a program start in one thread, also on a simulator with
+    // threads (P4MtpHelper::Partition() runs the events at time 0 itself). A
+    // device that a program adds while such a simulation runs starts in the
+    // thread of its node: the state below, and the reservations of
+    // TryReservePort(), are for one switch at a time
+    static std::mutex s_mutex;
+    std::lock_guard<std::mutex> lock(s_mutex);
     if (requested != 0)
     {
         if (!TryReservePort(requested))
@@ -587,7 +594,7 @@ P4ProgramCore::P4ProgramCore(P4SwitchNetDevice* netDevice, bool enableSwap)
       m_switchNetDevice(netDevice),
       m_startTimestamp(Simulator::Now().GetNanoSeconds())
 {
-    static int switch_id = 1;
+    static std::atomic<int> switch_id{1}; // see AllocateThriftPort()
     m_p4SwitchId = switch_id++;
     m_threadClocks = SimulatorHasThreadClocks();
     if (netDevice != nullptr && netDevice->GetNode() != nullptr)

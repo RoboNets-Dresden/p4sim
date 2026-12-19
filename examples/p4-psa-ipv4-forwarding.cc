@@ -255,6 +255,8 @@ main(int argc, char* argv[])
     cmd.AddValue("pcap", "Enable PCAP packet capture (true/false)", enablePcap);
     cmd.AddValue("seednum", "Run index used for batch experiments", seednum);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_IF(flowDuration <= 0 || simDuration <= 0,
+                    "--flowDuration and --simDuration must be above 0");
 
     // Apply runtime-configurable timing after parsing
     client_stop_time = client_start_time + flowDuration;
@@ -284,6 +286,9 @@ main(int argc, char* argv[])
 
     const unsigned int hostNum = terminals.GetN();
     const unsigned int switchNum = switchNode.GetN();
+    NS_ABORT_MSG_IF(clientIndex >= hostNum || serverIndex >= hostNum || clientIndex == serverIndex,
+                    "--clientIndex and --serverIndex must be two different hosts, 0 to "
+                        << hostNum - 1);
     NS_LOG_INFO("*** Host number: " << hostNum << ", Switch number: " << switchNum);
 
     // set default network link parameter

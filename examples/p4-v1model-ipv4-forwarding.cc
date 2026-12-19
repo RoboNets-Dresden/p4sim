@@ -254,6 +254,8 @@ main(int argc, char* argv[])
     cmd.AddValue("model", "Switch model: 0=P4 V1Model, 1=bridge", model);
     cmd.AddValue("pcap", "Enable PCAP capture", enablePcap);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_IF(flowDuration <= 0 || simDuration <= 0,
+                    "--flowDuration and --simDuration must be above 0");
 
     client_stop_time = client_start_time + flowDuration;
     sink_stop_time = client_stop_time + 5.0;
@@ -263,6 +265,10 @@ main(int argc, char* argv[])
     // -----------------------------------------------------------------------
     NodeContainer terminals;
     terminals.Create(2);
+    NS_ABORT_MSG_IF(clientIndex >= terminals.GetN() || serverIndex >= terminals.GetN() ||
+                        clientIndex == serverIndex,
+                    "--clientIndex and --serverIndex must be two different hosts, 0 to "
+                        << terminals.GetN() - 1);
 
     Ptr<Node> switchNode = CreateObject<Node>();
 

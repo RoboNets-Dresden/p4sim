@@ -143,6 +143,7 @@ main(int argc, char* argv[])
     cmd.AddValue("simDuration", "Total simulation duration (s)", simDuration);
     cmd.AddValue("pcap", "Enable PCAP tracing", enablePcap);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_IF(flowDuration <= 0, "--flowDuration must be above 0");
 
     // Derive timing
     const double sinkStart = 0.0;
@@ -169,6 +170,8 @@ main(int argc, char* argv[])
     NodeContainer switchNode = topoReader->GetSwitchNodeContainer();
     const uint32_t hostNum = terminals.GetN();
     const uint32_t switchNum = switchNode.GetN();
+    NS_ABORT_MSG_IF(clientIndex >= hostNum || serverIndex >= hostNum,
+                    "--clientIndex and --serverIndex must be hosts, 0 to " << hostNum - 1);
     NS_LOG_INFO("Hosts: " << hostNum << "  Switches: " << switchNum);
 
     // ---- link installation ----

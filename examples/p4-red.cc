@@ -54,6 +54,7 @@ main(int argc, char* argv[])
     AqmNetwork net = BuildAqmNetwork("red");
     StartAqmFlows(net.hosts, net.hosts.Get(2), net.interfaces.GetAddress(2), seconds, window, &r);
     MeasureP4Queue(net.sw, window, &r);
+    TraceP4Drops(net.sw, &r);
     Simulator::Stop(Seconds(seconds + 1));
     Simulator::Run();
     ReadP4Totals(net.sw, true, &r);
@@ -77,5 +78,7 @@ main(int argc, char* argv[])
         failed |=
             Check(r.drops > 0 && r.marks == 0, "without ECN, RED drops packets and marks none");
     }
+    failed |= Check(r.tracedDrops == r.drops,
+                    "the trace PacketDrop reports the drops that the P4 program counts");
     return failed;
 }

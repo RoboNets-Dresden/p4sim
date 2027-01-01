@@ -216,6 +216,13 @@ P4CoreV1model::start_and_return_()
             m_trafficManager->TraceConnectWithoutContext(
                 "Drop",
                 MakeCallback(&P4CoreV1model::TmDropped, this));
+            m_trafficManager->SetDropCallback([this](uint32_t outPort, TmPayload& payload) {
+                auto* wrapper = dynamic_cast<BmPacketPayload*>(&payload);
+                if (wrapper && wrapper->m_packet)
+                {
+                    TraceDrop(P4DropReason::OUTPUT_QUEUE, *wrapper->m_packet, outPort);
+                }
+            });
             NS_LOG_INFO("Switch ID: " << m_p4SwitchId << " VOQ + fabric Traffic Manager enabled ("
                                       << nPorts << " ports, port rate = " << m_linkRateBps
                                       << " bps)");
@@ -313,6 +320,7 @@ P4CoreV1model::ProcessEgress(size_t out_port,
     if (egress_spec == m_dropPort)
     {
         NS_LOG_DEBUG("Dropping packet at the end of egress");
+        TraceDrop(P4DropReason::EGRESS, *bm_packet, static_cast<uint32_t>(out_port));
         // Nothing goes to the port; check for more packets.
         EgressDone(static_cast<uint32_t>(out_port));
         return;
@@ -328,6 +336,7 @@ P4CoreV1model::ProcessEgress(size_t out_port,
         if (!CountReentry(*bm_packet))
         {
             // Recirculated without end at this point in time: dropped
+            TraceDrop(P4DropReason::LOOP_LIMIT, *bm_packet, static_cast<uint32_t>(out_port));
             EgressDone(static_cast<uint32_t>(out_port));
             return;
         }
@@ -420,6 +429,8 @@ P4CoreV1model::AdmitToIngress(InputBuffer::PacketType type, std::unique_ptr<bm::
 {
     if (!input_buffer->push_front(type, std::move(packet)))
     {
+        // A full buffer leaves the packet alone
+        TraceDrop(P4DropReason::INPUT_BUFFER_FULL, *packet);
         return false;
     }
     StartIngress();
@@ -565,7 +576,9 @@ P4CoreV1model::HandleIngressPipeline()
         NS_LOG_DEBUG("Resubmitting packet");
         if (!CountReentry(*bm_packet))
         {
-            return; // resubmitted without end at this point in time: dropped
+            // Resubmitted without end at this point in time: dropped
+            TraceDrop(P4DropReason::LOOP_LIMIT, *bm_packet);
+            return;
         }
 
         // get the packet ready for being parsed again at the beginning of
@@ -594,7 +607,10 @@ P4CoreV1model::HandleIngressPipeline()
     {
         NS_LOG_DEBUG("Multicast requested for packet");
         p.instanceType.In(phv).set(PKT_INSTANCE_TYPE_REPLICATION);
-        MulticastPacket(bm_packet.get(), mgid);
+        if (MulticastPacket(bm_packet.get(), mgid) == 0)
+        {
+            TraceDrop(P4DropReason::EMPTY_MULTICAST_GROUP, *bm_packet);
+        }
         // when doing MulticastPacket, we discard the original packet
         return;
     }
@@ -606,6 +622,7 @@ P4CoreV1model::HandleIngressPipeline()
     {
         // drop packet
         NS_LOG_DEBUG("Dropping packet at the end of ingress");
+        TraceDrop(P4DropReason::INGRESS, *bm_packet);
         return;
     }
     p.instanceType.In(phv).set(PKT_INSTANCE_TYPE_NORMAL);
@@ -665,7 +682,7 @@ P4CoreV1model::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& pa
     QueuePacket(egress_port, meta, std::move(packet));
 }
 
-void
+size_t
 P4CoreV1model::MulticastPacket(bm::Packet* packet, unsigned int mgid)
 {
     NS_LOG_FUNCTION(this);
@@ -691,6 +708,7 @@ P4CoreV1model::MulticastPacket(bm::Packet* packet, unsigned int mgid)
         packet_copy->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, packet_size);
         Enqueue(egress_port, std::move(packet_copy));
     }
+    return pre_out.size();
 }
 
 void
@@ -933,6 +951,7 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
     if (egress_spec == m_dropPort)
     {
         NS_LOG_DEBUG("Dropping packet at the end of egress (VOQ path)");
+        TraceDrop(P4DropReason::EGRESS, *bm_packet, outPort);
         // Dropped by the egress pipeline: no wire time, free the port immediately
         // and account for the frame as dropped rather than transmitted.
         NoteEgressDrop(outPort);
@@ -950,6 +969,7 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
         if (!CountReentry(*bm_packet))
         {
             // Recirculated without end at this point in time: dropped
+            TraceDrop(P4DropReason::LOOP_LIMIT, *bm_packet, outPort);
             NoteEgressDrop(outPort);
             ScheduleTmNotifyTxDone(outPort, Time(0), TmTxOutcome::DROPPED);
             return;

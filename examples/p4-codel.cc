@@ -112,6 +112,7 @@ RunNs3Router(bool codel, double seconds, AqmWindow window, AqmResult* result)
     Simulator::Run();
     // CoDel drops at dequeue; the FIFO drops only at a full queue, before enqueue
     result->drops = qdisc->GetStats().nTotalDroppedPacketsAfterDequeue;
+    result->queueDrops = qdisc->GetStats().nTotalDroppedPacketsBeforeEnqueue;
 }
 
 } // namespace
@@ -152,6 +153,7 @@ main(int argc, char* argv[])
                       window,
                       &r);
         MeasureP4Queue(net.sw, window, &r);
+        TraceP4Drops(net.sw, &r);
         Simulator::Stop(Seconds(seconds + 1));
         Simulator::Run();
         ReadP4Totals(net.sw, false, &r);
@@ -181,6 +183,11 @@ main(int argc, char* argv[])
     {
         failed |= Check(r.meanQueueMs > 30, "without AQM, TCP fills the queue (mean above 30 ms)");
         failed |= Check(r.drops == 0, "without AQM, nothing is dropped at dequeue");
+    }
+    if (model == "p4")
+    {
+        failed |= Check(r.tracedDrops == r.drops,
+                        "the trace PacketDrop reports the drops that the P4 program counts");
     }
     return failed;
 }

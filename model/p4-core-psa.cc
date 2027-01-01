@@ -227,6 +227,7 @@ P4CorePsa::ProcessEgress(size_t out_port,
     if (drop)
     {
         NS_LOG_DEBUG("PSA: dropping packet at end of egress");
+        TraceDrop(P4DropReason::EGRESS, *bm_packet, static_cast<uint32_t>(out_port));
         EgressDone(static_cast<uint32_t>(out_port));
         return;
     }
@@ -238,6 +239,7 @@ P4CorePsa::ProcessEgress(size_t out_port,
         if (!CountReentry(*bm_packet))
         {
             // Recirculated without end at this point in time: dropped
+            TraceDrop(P4DropReason::LOOP_LIMIT, *bm_packet, static_cast<uint32_t>(out_port));
             EgressDone(static_cast<uint32_t>(out_port));
             return;
         }
@@ -394,6 +396,7 @@ P4CorePsa::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet
     if (priority >= m_nbQueuesPerPort)
     {
         NS_LOG_ERROR("Priority out of range, dropping packet");
+        TraceDrop(P4DropReason::OUTPUT_QUEUE, *packet, egress_port);
         packet.reset();
         CheckPendingSwap(); // the switch may hold no packet now
         return;
@@ -443,6 +446,7 @@ P4CorePsa::AdmitToIngress(std::unique_ptr<bm::Packet>&& packet)
     // bm::Queue::push_front() would wait for room, which never comes in ns-3
     if (input_buffer.size() >= m_inputBufferSize)
     {
+        TraceDrop(P4DropReason::INPUT_BUFFER_FULL, *packet);
         return false;
     }
     input_buffer.push_front(std::move(packet));
@@ -568,6 +572,7 @@ P4CorePsa::HandleIngressPipeline()
     if (drop)
     {
         NS_LOG_DEBUG("Dropping packet at the end of ingress");
+        TraceDrop(P4DropReason::INGRESS, *bm_packet);
         return;
     }
 
@@ -579,7 +584,9 @@ P4CorePsa::HandleIngressPipeline()
         NS_LOG_DEBUG("Resubmitting packet");
         if (!CountReentry(*bm_packet))
         {
-            return; // resubmitted without end at this point in time: dropped
+            // Resubmitted without end at this point in time: dropped
+            TraceDrop(P4DropReason::LOOP_LIMIT, *bm_packet);
+            return;
         }
 
         bm_packet->restore_buffer_state(packet_in_state);
@@ -602,7 +609,10 @@ P4CorePsa::HandleIngressPipeline()
         //   mgid);
         NS_LOG_DEBUG("Multicast requested for packet with multicast group " << mgid);
         // MulticastPacket (packet_copy.get (), config.mgid);
-        MultiCastPacket(bm_packet.get(), mgid, PACKET_PATH_NORMAL_MULTICAST, ig_cos);
+        if (MultiCastPacket(bm_packet.get(), mgid, PACKET_PATH_NORMAL_MULTICAST, ig_cos) == 0)
+        {
+            TraceDrop(P4DropReason::EMPTY_MULTICAST_GROUP, *bm_packet);
+        }
         return;
     }
 
@@ -617,7 +627,7 @@ P4CorePsa::HandleIngressPipeline()
     Enqueue(egress_port, std::move(bm_packet));
 }
 
-void
+size_t
 P4CorePsa::MultiCastPacket(bm::Packet* packet,
                            unsigned int mgid,
                            PktInstanceTypePsa path,
@@ -645,6 +655,7 @@ P4CorePsa::MultiCastPacket(bm::Packet* packet,
         packet_copy->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, packet_size);
         Enqueue(egress_port, std::move(packet_copy));
     }
+    return pre_out.size();
 }
 
 void

@@ -448,15 +448,18 @@ Output
 * **Trace sources** of ``P4SwitchNetDevice`` -- ``MacTx``, ``MacTxDrop``,
   ``MacRx``, ``MacRxDrop`` (full input buffer), ``Sniffer``,
   ``PromiscSniffer``, ``SwitchEvent``, ``Digest`` (the records of
-  ``digest()``), and ``QueueEnqueue``, ``QueueDequeue`` and ``QueueDrop``
-  (the packets in the output queues, with their time in the queues,
+  ``digest()``), ``QueueEnqueue``, ``QueueDequeue`` and ``QueueDrop``
+  (the packets in the output queues, with their time in the queues), and
+  ``PacketDrop`` (each packet that the P4 pipeline drops, with the reason: the
+  program in the ingress or the egress, a full buffer or queue, ...;
   ``doc/switch.md``).
 * **Version** -- ``ns3/p4sim-version.h`` gives the version of P4sim
   (``P4SIM_VERSION_STRING``, ``P4SIM_VERSION_AT_LEAST()``), for code that
   builds on P4sim.
 * **Logging** -- each component has its own ``NS_LOG`` component
   (e.g. ``P4SwitchNetDevice``, ``P4CoreV1model``, ``P4Controller``), and BMv2
-  writes its pipeline log as set by ``BmLogLevel``.
+  writes its pipeline log as set by ``BmLogLevel``.  ``P4SwitchCore`` has a line
+  for each packet that the P4 pipeline drops, with the reason (level DEBUG).
 
 Portable Paths
 ==============

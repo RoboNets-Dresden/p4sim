@@ -20,7 +20,8 @@
  * full-size segments and buffers large enough to fill the queue. Both
  * measurements cover the same window, from 1 s, after both flows have started,
  * until they stop sending: the goodput at host2, and the statistics that the P4
- * program keeps in registers for the port to host2.
+ * program keeps in registers for the port to host2. The trace PacketDrop of the
+ * switch tells the drops of the AQM from those of the full queue.
  */
 
 #ifndef P4SIM_AQM_EXAMPLE_H
@@ -62,6 +63,9 @@ struct AqmResult
     uint64_t runPackets{0}; ///< packets that left the queue, in the whole run
     uint64_t drops{0};      ///< packets that the AQM dropped, in the whole run
     uint64_t marks{0};      ///< packets that the AQM marked ECN 3, in the whole run
+    uint64_t queueDrops{0}; ///< packets that the full queue dropped, in the whole run
+    /// The AQM's drops again, as the trace PacketDrop of the switch reports them
+    uint64_t tracedDrops{0};
 };
 
 /// The measurement window: from 1 s, after both flows have started, until they
@@ -228,6 +232,32 @@ MeasureP4Queue(ns3::Ptr<ns3::P4SwitchNetDevice> sw, AqmWindow window, AqmResult*
     });
 }
 
+/// The switch dropped a packet: the AQM, which is in the egress of the P4 program,
+/// or the full queue
+inline void
+CountDrop(AqmResult* result, const ns3::P4DropTraceInfo& info)
+{
+    if (info.egressPort != AQM_PORT)
+    {
+        return;
+    }
+    if (info.reason == ns3::P4DropReason::EGRESS)
+    {
+        result->tracedDrops++;
+    }
+    else if (info.reason == ns3::P4DropReason::OUTPUT_QUEUE)
+    {
+        result->queueDrops++;
+    }
+}
+
+/// Count the packets that the port to host2 drops from now on
+inline void
+TraceP4Drops(ns3::Ptr<ns3::P4SwitchNetDevice> sw, AqmResult* result)
+{
+    sw->TraceConnectWithoutContext("PacketDrop", ns3::MakeBoundCallback(&CountDrop, result));
+}
+
 /// After the run: the packets of the whole run and the AQM's drops and, with
 /// \p marks, its marks, from the registers packets, drops and marks
 inline void
@@ -254,7 +284,8 @@ PrintAqmResult(const AqmResult& r, AqmWindow window, bool marks, double maxGoodp
     {
         std::cout << "  marked ECN 3:           " << r.marks << " packets\n";
     }
-    std::cout << "  dropped by the AQM:     " << r.drops << " packets\n";
+    std::cout << "  dropped by the AQM:     " << r.drops << " packets\n"
+              << "  dropped, queue full:    " << r.queueDrops << " packets\n";
 }
 
 } // namespace p4sim_example

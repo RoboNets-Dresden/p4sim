@@ -103,7 +103,15 @@ class P4CoreV1model : public P4QueuedCore
     Ptr<P4TrafficManager> GetTrafficManager() const;
 
     // === Internal helpers ===
-    void MulticastPacket(bm::Packet* packet, unsigned int mgid);
+
+    /**
+     * @brief Put the copies of \p packet for a multicast group into the egress
+     *        queues
+     * @param packet the packet
+     * @param mgid the multicast group
+     * @return the number of copies, 0 for a group that is empty or does not exist
+     */
+    size_t MulticastPacket(bm::Packet* packet, unsigned int mgid);
     void CopyFieldList(const std::unique_ptr<bm::Packet>& packet,
                        const std::unique_ptr<bm::Packet>& packetCopy,
                        PktInstanceTypeV1model copyType,

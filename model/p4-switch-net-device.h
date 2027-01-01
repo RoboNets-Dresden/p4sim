@@ -90,6 +90,61 @@ struct P4QueueTraceInfo
 
 /**
  * \ingroup p4sim
+ * Why the P4 pipeline of a switch dropped a packet (trace source PacketDrop)
+ */
+enum class P4DropReason : uint8_t
+{
+    /// The P4 program dropped it in the ingress. PNA: in the main control, by
+    /// drop_packet() or without a send_to_port()
+    INGRESS = 0,
+    EGRESS, ///< the P4 program dropped it in the egress
+    /// The input buffer was full (SwitchRate): an arriving packet (also
+    /// MacRxDrop), or a resubmitted or recirculated one
+    INPUT_BUFFER_FULL,
+    /// The output queues of its port did not take it, or pushed it out (also
+    /// QueueDrop); with EnableVoqFabric, the buffers of the traffic manager
+    OUTPUT_QUEUE,
+    /// Its port was busy, in a target profile without output queues
+    /// (P4SwitchCore::GetEgressBusyDrops())
+    PORT_BUSY,
+    EMPTY_MULTICAST_GROUP, ///< its multicast group has no port, or does not exist
+    /// The frame and its copies reached the limit on passes through the pipeline at
+    /// one point in time, mostly by a resubmit, recirculation or clone without end;
+    /// a warning on stderr reports that once
+    LOOP_LIMIT,
+};
+
+/**
+ * \ingroup p4sim
+ * \param reason a drop reason
+ * \return its name, such as "INGRESS"
+ */
+const char* P4DropReasonToString(P4DropReason reason);
+
+/**
+ * \ingroup p4sim
+ * What the trace PacketDrop of a switch reports about a packet that its P4
+ * pipeline dropped
+ */
+struct P4DropTraceInfo
+{
+    static constexpr uint32_t NO_PORT = UINT32_MAX; ///< see egressPort
+
+    P4DropReason reason{P4DropReason::INGRESS}; ///< why
+    uint32_t ingressPort{0};                    ///< the port that the frame arrived on
+    /// The port that it was for; NO_PORT if it had none yet: dropped before or in
+    /// the ingress
+    uint32_t egressPort{NO_PORT};
+    /// BMv2's packet length register at this moment: the length of the frame as it
+    /// entered the pipeline, with the headers that the program added or removed (also
+    /// one that the deparser would not emit)
+    uint32_t bytes{0};
+    uint64_t packetId{0}; ///< BMv2's packet id, as in P4QueueTraceInfo: together
+    uint64_t copyId{0};   ///< they name the packet in the pipeline log
+};
+
+/**
+ * \ingroup p4sim
  *
  * \brief P4-programmable switch / NIC NetDevice.
  *
@@ -473,6 +528,27 @@ class P4SwitchNetDevice : public NetDevice
     typedef void (*QueueTracedCallback)(const P4QueueTraceInfo& info);
 
     /**
+     * \brief Whether PacketDrop has a sink; the P4 core fills a P4DropTraceInfo
+     *        only then
+     * \return true if it has one
+     */
+    bool HasPacketDropSinks() const;
+
+    /**
+     * \brief Fire PacketDrop (called by the P4 cores). It fires at once, as the
+     *        queue traces do: a sink must not change the switch or send a frame
+     *        into it.
+     * \param info the packet
+     */
+    void NotifyPacketDrop(const P4DropTraceInfo& info);
+
+    /**
+     * TracedCallback signature for PacketDrop
+     * \param [in] info the packet
+     */
+    typedef void (*DropTracedCallback)(const P4DropTraceInfo& info);
+
+    /**
      * \brief Connect the P4 core's internal event trace to this device's
      *        public SwitchEvent trace source.
      */
@@ -771,6 +847,9 @@ class P4SwitchNetDevice : public NetDevice
     TracedCallback<const P4QueueTraceInfo&> m_queueEnqueueTrace;
     TracedCallback<const P4QueueTraceInfo&> m_queueDequeueTrace; ///< see NotifyQueue()
     TracedCallback<const P4QueueTraceInfo&> m_queueDropTrace;    ///< see NotifyQueue()
+
+    /// The packets that the P4 pipeline dropped (see NotifyPacketDrop())
+    TracedCallback<const P4DropTraceInfo&> m_packetDropTrace;
 
     /**
      * A trace source that emulates a non-promiscuous protocol sniffer connected

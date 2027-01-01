@@ -505,6 +505,18 @@ class P4SwitchCore : public P4ProgramCore
     bool CountReentry(const bm::Packet& packet);
 
     /**
+     * @brief Report a packet that the pipeline drops now: one line in the log of
+     *        P4SwitchCore (level DEBUG), and the trace PacketDrop of the device if
+     *        it has a sink. Each core calls it once for a packet, where it drops it.
+     * @param reason why
+     * @param packet the packet
+     * @param egressPort the port that it was for, if it had one
+     */
+    void TraceDrop(P4DropReason reason,
+                   bm::Packet& packet,
+                   uint32_t egressPort = P4DropTraceInfo::NO_PORT);
+
+    /**
      * @brief Put a packet into the egress queues once the pipeline delay is over
      *        (see SetPipelineDelay()); without a delay, at once. Every packet that
      *        goes to the egress queues passes here.

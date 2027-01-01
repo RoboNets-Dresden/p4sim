@@ -160,6 +160,7 @@ P4CorePipeline::RunIngress(std::unique_ptr<bm::Packet>&& packet)
 {
     if (!CountPass())
     {
+        TraceDrop(P4DropReason::LOOP_LIMIT, *packet);
         return;
     }
     bm::PHV* phv = packet->get_phv();
@@ -242,12 +243,16 @@ P4CorePipeline::RunIngress(std::unique_ptr<bm::Packet>&& packet)
     {
         NS_LOG_DEBUG("Multicast to group " << mgid);
         p.instanceType.In(phv).set(PKT_INSTANCE_TYPE_REPLICATION);
-        Multicast(packet.get(), mgid);
+        if (Multicast(packet.get(), mgid) == 0)
+        {
+            TraceDrop(P4DropReason::EMPTY_MULTICAST_GROUP, *packet);
+        }
     }
     // The ingress dropped the packet (mark_to_drop()): no egress, as in simple_switch
     else if (egress_spec == m_dropPort)
     {
         NS_LOG_DEBUG("Packet dropped at the end of the ingress");
+        TraceDrop(P4DropReason::INGRESS, *packet);
     }
     else
     {
@@ -270,6 +275,7 @@ P4CorePipeline::RunEgress(uint32_t port, std::unique_ptr<bm::Packet>&& packet)
 {
     if (!CountPass())
     {
+        TraceDrop(P4DropReason::LOOP_LIMIT, *packet, port);
         return;
     }
     bm::PHV* phv = packet->get_phv();
@@ -310,6 +316,7 @@ P4CorePipeline::RunEgress(uint32_t port, std::unique_ptr<bm::Packet>&& packet)
     if (p.egressSpec.In(phv).get_uint() == m_dropPort)
     {
         NS_LOG_DEBUG("Packet dropped at the end of the egress");
+        TraceDrop(P4DropReason::EGRESS, *packet, port);
         return;
     }
 
@@ -353,7 +360,7 @@ P4CorePipeline::SendClone(const MirroringSessionConfig& session,
     }
 }
 
-void
+size_t
 P4CorePipeline::Multicast(bm::Packet* packet, unsigned int mgid)
 {
     bm::PHV* phv = packet->get_phv();
@@ -378,6 +385,7 @@ P4CorePipeline::Multicast(bm::Packet* packet, unsigned int mgid)
         copy->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, packet_size);
         m_toEgress.emplace_back(out.egress_port, std::move(copy));
     }
+    return pre_out.size();
 }
 
 void

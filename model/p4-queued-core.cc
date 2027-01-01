@@ -154,6 +154,10 @@ P4QueuedCore::QueuePacket(uint32_t port,
 
     std::unique_ptr<bm::Packet> pushedOut;
     const bool queued = m_queueScheduler->Enqueue(port, meta, packet, &pushedOut);
+    if (!queued || pushedOut)
+    {
+        TraceDrop(P4DropReason::OUTPUT_QUEUE, queued ? *pushedOut : *packet, port);
+    }
     if (traced)
     {
         const auto backlog = static_cast<uint32_t>(m_queueScheduler->GetSize(port));

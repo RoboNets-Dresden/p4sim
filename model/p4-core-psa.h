@@ -67,10 +67,19 @@ class P4CorePsa : public P4QueuedCore
     size_t GetNInputPackets() const override;
     void EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet) override;
 
-    void MultiCastPacket(bm::Packet* packet,
-                         unsigned int mgid,
-                         PktInstanceTypePsa path,
-                         unsigned int class_of_service);
+    /**
+     * @brief Put the copies of \p packet for a multicast group into the egress
+     *        queues
+     * @param packet the packet
+     * @param mgid the multicast group
+     * @param path the packet path that the egress sees
+     * @param class_of_service the class of service that the egress sees
+     * @return the number of copies, 0 for a group that is empty or does not exist
+     */
+    size_t MultiCastPacket(bm::Packet* packet,
+                           unsigned int mgid,
+                           PktInstanceTypePsa path,
+                           unsigned int class_of_service);
 
     /**
      * @brief Let the class of service choose the output queue (the

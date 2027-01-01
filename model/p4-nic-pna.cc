@@ -120,6 +120,7 @@ P4PnaNic::main_processing_pipeline()
     if (out_port == static_cast<int>(m_dropPort))
     {
         NS_LOG_DEBUG("PNA: drop_packet() invoked – discarding packet");
+        TraceDrop(P4DropReason::INGRESS, *bm_packet);
         CheckPendingSwap(); // after this event, which frees the packet
         return false;
     }
@@ -292,6 +293,7 @@ P4PnaNic::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet)
     if (pstate.queue.size() >= m_queueBufferSize)
     {
         NS_LOG_WARN("PNA port " << egress_port << ": output queue full, packet dropped");
+        TraceDrop(P4DropReason::OUTPUT_QUEUE, *packet, egress_port);
         if (traced)
         {
             P4QueueTraceInfo dropped;

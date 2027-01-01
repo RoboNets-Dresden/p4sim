@@ -15,16 +15,16 @@ No environment variable is needed, and suites can run in parallel.
 
 ## Suites
 
-25 suites, 428 test cases (424 with a BMv2 without
+25 suites, 429 test cases (425 with a BMv2 without
 [`patches/bmv2-meter-clock.patch`](../patches/bmv2-meter-clock.patch), see
 `p4-packet` and `p4-latency`). The first seven do not need BMv2. In an ns-3 of
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) configured with
-`--enable-mtp`, `p4-mtp-helper` is built too: 26 suites, 449 test cases;
+`--enable-mtp`, `p4-mtp-helper` is built too: 26 suites, 450 test cases;
 `run-tests.sh` skips it in any other ns-3. `run-tests.sh --no-skip` fails on
 a suite or an example that is not built, as the CI's jobs with Unison do.
 
 In an ns-3 configured with `--enable-mpi` and with OpenMPI (or another MPI)
-installed, `p4-mpi` is built too: 26 suites, 440 test cases (439 without
+installed, `p4-mpi` is built too: 26 suites, 441 test cases (440 without
 `--enable-examples`). `run-tests.sh` skips it, and the example `p4-mpi`, in an
 ns-3 without `--enable-mpi`, also with `--no-skip`; the CI's job with ns-3.49
 and MPI requires both to pass. Its test that runs the example starts `mpiexec`
@@ -43,7 +43,7 @@ more ranks than the machine has cores only with
 | `p4-queue` | egress queue: capacity, rate, FIFO, per-port rate, priorities; the first element of a rate, per port or for all ports, leaves at once |
 | `p4-traffic-manager` | the VOQ + fabric traffic manager; its `Drop` trace fires for every drop that it counts, also for a frame that the datapath drops after the dequeue, and then with the port free again, so that the sink may dispose of the traffic manager; a disposed traffic manager keeps its statistics, answers its queries with 0 and takes no frame; a datapath may report the outcome of a frame from the transmit callback itself; the fabric moves a frame only when it has moved the one before, at `FabricRate`, with a backlog or without |
 | `p4sim` | v1model, PSA and PNA load their program; Thrift ports, also from a base close below the ports of outgoing connections; a switch starts without BMv2's notification socket when nanomsg has none left (512 for a process; this case needs nanomsg's headers and a BMv2 built with nanomsg); `BmLogLevel` and its default, `off`; errors in a flow table are printed with file and line; a switch runs commands again during the simulation; `WarnOnce()` from eight threads at once prints each warning once, and nothing else; `P4Helper`'s ASCII trace writes the switch events, in whole lines also when eight threads share one stream; the version macros of `ns3/p4sim-version.h` agree with each other |
-| `p4-packet` | frames sent into a switch and the frames that leave it, on v1model, PNA, PSA and the pipeline core; a frame from a host on a switched-Ethernet port enters on that port; the PSA and PNA externs `Counter`, `Meter`, `Hash` (also with a max of 0, which counts as 1) and `InternetChecksum`, and `Random`, which p4c compiles into v1model's `random()`; `remove_header` on a member of a header union: the packet length loses the bytes of the member that BMv2 invalidates (since BMv2 1.15.9 any member invalidates the union); `random()` follows ns-3's seed and run, with an engine per switch; a direct meter counts simulation time on v1model and the pipeline core (only with a BMv2 that has `patches/bmv2-meter-clock.patch`), and a switch warns once per direct meter if it counts wall-clock time (also after a program swap); v1model gives the program the ingress and egress timestamps and the parser error (`PacketTooShort`, `NoError`); clones to a multicast group and a port at once (`AddMirroringSession(session, port, group)`) on v1model, PSA and the pipeline core; another drop port (`DropPort`) on v1model and the pipeline core, per switch; the pipeline core's resubmit, recirculation, clones (also to a multicast group), multicast and LAG multicast, action profiles and selectors, multicast groups and nodes that the runtime CLI commands of an `.stf` file change (`P4FlowTableLoader`), and its limit of passes for a program that resubmits or clones without end; v1model and PSA drop a frame that goes back into the pipeline (resubmit, recirculation, an egress clone that the egress drops) more than 4096 times at one point in time, with one warning per switch, and each frame on its own; a frame whose passes take time (`PipelineDelay`, `SwitchRate`, the fabric of the VOQ path) goes back more often and still leaves |
+| `p4-packet` | frames sent into a switch and the frames that leave it, on v1model, PNA, PSA and the pipeline core; a frame from a host on a switched-Ethernet port enters on that port; the PSA and PNA externs `Counter`, `Meter`, `Hash` (also with a max of 0, which counts as 1) and `InternetChecksum`, and `Random`, which p4c compiles into v1model's `random()`; `remove_header` on a member of a header union: the packet length loses the bytes of the member that BMv2 invalidates (since BMv2 1.15.9 any member invalidates the union); `random()` follows ns-3's seed and run, with an engine per switch; a direct meter counts simulation time on v1model and the pipeline core (only with a BMv2 that has `patches/bmv2-meter-clock.patch`), and a switch warns once per direct meter if it counts wall-clock time (also after a program swap); v1model gives the program the ingress and egress timestamps and the parser error (`PacketTooShort`, `NoError`); clones to a multicast group and a port at once (`AddMirroringSession(session, port, group)`) on v1model, PSA and the pipeline core; another drop port (`DropPort`) on v1model and the pipeline core, per switch; the pipeline core's resubmit, recirculation, clones (also to a multicast group), multicast and LAG multicast, action profiles and selectors, multicast groups and nodes that the runtime CLI commands of an `.stf` file change (`P4FlowTableLoader`), and its limit of passes for a program that resubmits or clones without end; a resubmitted pass on PSA starts with the frame, the length and the ingress port of the pass before it, no valid header and empty header stacks; v1model and PSA drop a frame that goes back into the pipeline (resubmit, recirculation, an egress clone that the egress drops) more than 4096 times at one point in time, with one warning per switch, and each frame on its own; a frame whose passes take time (`PipelineDelay`, `SwitchRate`, the fabric of the VOQ path) goes back more often and still leaves |
 | `p4-externs` | a meter extern of a PSA or PNA program counts simulation time (rates set by `psa_switch_CLI` or `P4RuntimeApi`); `P4RuntimeApi` reads, writes and resets a PSA counter extern and sets, reads and unsets meter rates, by index and for the whole array |
 | `p4-controller` | `P4Controller`, read back from the switch: flow entries on v1model, PSA, PNA and the pipeline core, the registered switches by index (`GetSwitch()`, read through `P4RuntimeApi`), action profiles and a meter array on v1model (the rates read through `P4Controller` too), mirroring sessions on v1model and PSA, also one to a port and a multicast group (read with `psa_switch_CLI`); `P4RuntimeApi` with a null output argument fails; the mirroring, queue and time commands of `simple_switch_CLI` and `psa_switch_CLI`; `StartThriftServer` with a flow table loaded in the process; four switches that start their Thrift servers in four threads at once each serve the commands of their target; the Thrift server of a destroyed switch closes the connections opened before and its port, and one that cannot take a client (`accept()` fails) ends the process with a message (in a child process); a client that stops in the middle of a call holds up neither the calls nor the stop of another switch, and a switch stops its server also while a client does not read a reply of 16 MiB; a queued reset cannot clear the tables once the switch marks its services as stopping; `ThriftAddress`: by default the server listens on all addresses, with `127.0.0.2` on that address alone, where the CLI that loads the flow table connects, also when set after initialization; changing it after the server starts ends the simulation, through the attribute or the core (in child processes) |
 | `p4-flow-table-loader` | the in-process flow-table loader against the runtime CLI: a flow table goes into two switches, one each way, and everything its commands can change (entries with key, priority, timeout, action and data or member and group, direct counters and meters, default entries, members and groups of action profiles, multicast groups, nodes and LAGs, mirroring sessions, queue depths and rates, registers, counters, meters, values of parser value sets) and the errors printed must be the same. [`p4src/flow_table/flowtable_v1model.txt`](p4src/flow_table/flowtable_v1model.txt) holds every command (also of action profiles, selectors and indirect tables, their deprecated forms, an action profile that two tables share, parser value sets, custom CRCs, the commands that only print, and unknown commands), match kind (exact, lpm, ternary, optional, range) and value format, and the CLI's errors; also a `valid` key (in a program the test generates), PSA, its externs, PNA and the pipeline core; `reset_state` in a flow table; values of parser value sets of 16 and 12 bits, which BMv2 1.15.9's CLI sends with a byte too many (only in the process); a file with a command that only the CLI runs, or a value that ends the CLI, goes to the CLI as a whole; `mc_node_destroy` of a node whose group `mc_mgrp_destroy` removed (BMv2 throws) ends the file as in the CLI, with its message; `reset_state` on v1model and the pipeline core clears what a flow table set, also the multicast groups and the members and groups of action profiles (a new group gets handle 0 again) |
@@ -101,7 +101,8 @@ JSON and, if used, flow table (`flowtable_*.txt`) and topology (`topo.txt`). The
 tests never read `examples/p4src`. The JSON is committed, so p4c is not needed; to
 regenerate it, run `p4c-bm2-ss` (v1model), `p4c-bm2-psa` or `p4c-bm2-pna` with
 `--p4v 16 -o <name>.json <name>.p4`, then run the tests again (another p4c version
-can change details such as generated names).
+can change details such as generated names; `resubmit_psa.json` comes from p4c
+1.2.5.19, as 1.2.5.17 leaves the header stack out of it).
 
 ## Packet tests
 
@@ -111,7 +112,7 @@ with three ports, once per architecture: `forward_v1model.p4`, `forward_pna.p4` 
 `forward_v1model.p4`. [`p4src/drop`](p4src/drop) checks `mark_to_drop()` in the
 ingress and in the egress, on v1model and the pipeline core, also with `DropPort` 0 (`drop_port.stf`, next to a switch with the default drop port; `clone_drop_port.stf`: port 0 still sends clones); `drop_psa.p4` and `drop_pna.p4` are for `p4-drop-trace`. [`p4src/priority`](p4src/priority) checks the
 priority queues of v1model, [`p4src/resubmit`](p4src/resubmit) and
-[`p4src/recirculate`](p4src/recirculate) its resubmit and recirculation,
+[`p4src/recirculate`](p4src/recirculate) its resubmit and recirculation (`resubmit_psa.stf`: PSA's resubmit),
 [`p4src/clone`](p4src/clone) its clones and those of PSA (also to a multicast group, and with `*_port_mc*.stf` to a group and a port at once, a session that the test adds with `AddMirroringSession(5, 2, 1)`), the instance type of a multicast copy and of a resubmitted packet in the egress, [`p4src/primitives`](p4src/primitives)
 `digest()`, `hash()` with max 0, `random()` with lo > hi and meters on simulation
 time (`meter.stf`; `direct_meter.stf` for a direct meter, with a BMv2 that has
@@ -142,9 +143,10 @@ packet 0 0000000000fe 000000000010 0800 ...   # send this frame into port 0
 expect 1 000000000011 0000000000fe 0800 ...   # this frame leaves port 1
 register MyEgress.egress_frames 0 2           # after the run, this register holds 2
 counter IngressImpl.frames 0 1                # after the run, this counter has counted 1 packet
+enqueue 1 18                                  # a frame of 18 bytes enters the queues of port 1
 ```
 
-A line that is not `packet`, `expect`, `at`, `register` or `counter` is a
+A line that is not `packet`, `expect`, `at`, `register`, `counter` or `enqueue` is a
 command of the switch's runtime CLI (`simple_switch_CLI`, `psa_switch_CLI` or
 `bm_CLI`), as in a flow-table file: `P4FlowTableLoader` runs these lines in file
 order before the first frame (so `table_add`, `act_prof_create_member`,
@@ -153,7 +155,9 @@ only the CLI runs, fails the test.
 Frames are Ethernet frames in hex; spaces are ignored and `*` in `expect` matches
 any nibble. A test passes if each port sends exactly the frames expected on it, in
 that order. Frames are sent at 1 ms unless an `at` comes before them, so frames
-to one port queue up.
+to one port queue up. A file with `enqueue` lines needs one for each frame that
+enters the output queues, in that order, with the length that the trace
+`QueueEnqueue` reports (PSA's recirculation port is 4294967290).
 To add a case, add an `.stf` file and its name in `p4-packet-test-suite.cc`; a new
 program goes in its own directory as `<dir>/<dir>_<arch>.p4`.
 

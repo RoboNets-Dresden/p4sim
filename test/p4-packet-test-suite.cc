@@ -11,6 +11,9 @@
  *   register <name> <index> <value>   after the run, register <name>[<index>] holds <value>
  *   counter <name> <index> <packets>   after the run, counter <name>[<index>] has
  *                                      counted <packets> packets (runtime API)
+ *   enqueue <port> <bytes>   a frame of this length enters the output queues of <port>
+ *                            (trace QueueEnqueue); a file with such a line has one for
+ *                            each frame that enters them, in that order
  *   at <time>   the following frames are sent at <time> microseconds (default 1000)
  * Spaces in <hex> are ignored. Frames of the same time are sent in file order.
  * A test passes if every port sends exactly the frames expected on it, in that
@@ -197,6 +200,12 @@ class StfTestCase : public TestCase
                  const Address& to,
                  NetDevice::PacketType type);
 
+    /// A frame entered the queues of the switch (QueueEnqueue)
+    void Enqueued(const P4QueueTraceInfo& info)
+    {
+        m_enqueued += " " + std::to_string(info.port) + ":" + std::to_string(info.bytes);
+    }
+
     std::string m_program;
     std::string m_archName;
     std::string m_jsonArch; ///< the JSON is <program>_<jsonArch>.json
@@ -210,6 +219,8 @@ class StfTestCase : public TestCase
     std::vector<StfFrame> m_expects;
     std::vector<StfRegister> m_registers;         ///< in file order
     std::vector<StfRegister> m_counters;          ///< in file order
+    std::string m_enqueueExpects;                 ///< " <port>:<bytes>" per "enqueue" command
+    std::string m_enqueued;                       ///< the same per QueueEnqueue event
     std::vector<Ptr<SimpleNetDevice>> m_hosts;    ///< one per switch port
     std::vector<std::string> m_received[N_PORTS]; ///< frames sent by each port, in hex
 };
@@ -256,6 +267,16 @@ StfTestCase::ReadStf(const std::string& path)
                        ": expected 'counter <name> <index> <packets>'";
             }
             m_counters.push_back(counter);
+            continue;
+        }
+        if (cmd == "enqueue")
+        {
+            uint32_t bytes = 0;
+            if (!(words >> port >> bytes) || (words >> word))
+            {
+                return m_stf + " line " + std::to_string(n) + ": expected 'enqueue <port> <bytes>'";
+            }
+            m_enqueueExpects += " " + std::to_string(port) + ":" + std::to_string(bytes);
             continue;
         }
         if (cmd == "at")
@@ -411,6 +432,11 @@ StfTestCase::DoRun()
         NS_TEST_ASSERT_MSG_EQ(error, "", "The setup of the switch failed");
     }
 
+    if (!m_enqueueExpects.empty())
+    {
+        sw->TraceConnectWithoutContext("QueueEnqueue", MakeCallback(&StfTestCase::Enqueued, this));
+    }
+
     // Frames of the same time in file order: frames to the same port queue up
     for (const StfFrame& frame : m_packets)
     {
@@ -446,6 +472,13 @@ StfTestCase::DoRun()
                 NS_TEST_EXPECT_MSG_EQ(frame, "nothing", "Unexpected frame on port " << port);
             }
         }
+    }
+
+    if (!m_enqueueExpects.empty())
+    {
+        NS_TEST_EXPECT_MSG_EQ(m_enqueued,
+                              m_enqueueExpects,
+                              m_stf << ": <port>:<bytes> of the frames that entered the queues");
     }
 
     for (const StfRegister& reg : m_registers)
@@ -1064,7 +1097,8 @@ class RemoveHeaderUnionTestCase : public TestCase
 /// files (the pipeline core runs forward_v1model); p4src/drop checks mark_to_drop()
 /// in the ingress and in the egress on v1model and the pipeline core, also with another drop
 /// port (DropPort; clone_drop_port.stf: clones still leave on it); p4src/priority checks the
-/// priority queues of v1model, p4src/resubmit and p4src/recirculate its resubmit and recirculation,
+/// priority queues of v1model, p4src/resubmit and p4src/recirculate its resubmit and recirculation
+/// (resubmit_psa.stf: PSA's resubmit),
 /// p4src/clone its clones (also to a multicast group, and to a group and a port at once),
 /// p4src/primitives digest(), hash() with max 0, random() with lo > hi and the clock of meters,
 /// p4src/lag the LAG member that its multicast picks, and p4src/bounds register, counter and
@@ -1149,6 +1183,8 @@ static class P4PacketTestSuite : public TestSuite
         AddTestCase(new StfTestCase("priority", "v1model", P4SWITCH_ARCH_V1MODEL, "priority.stf"),
                     P4SIM_TEST_QUICK);
         AddTestCase(new StfTestCase("resubmit", "v1model", P4SWITCH_ARCH_V1MODEL, "resubmit.stf"),
+                    P4SIM_TEST_QUICK);
+        AddTestCase(new StfTestCase("resubmit", "psa", P4SWITCH_ARCH_PSA, "resubmit_psa.stf"),
                     P4SIM_TEST_QUICK);
         AddTestCase(
             new StfTestCase("recirculate", "v1model", P4SWITCH_ARCH_V1MODEL, "recirculate.stf"),

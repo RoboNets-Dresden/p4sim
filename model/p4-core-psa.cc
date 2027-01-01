@@ -589,8 +589,15 @@ P4CorePsa::HandleIngressPipeline()
             return;
         }
 
+        // The next pass parses the packet again: with the bytes and the length it
+        // had before this pass, no valid header and empty header stacks
         bm_packet->restore_buffer_state(packet_in_state);
+        bm_packet->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, ingress_packet_size);
+        phv->reset();
+        phv->reset_header_stacks();
         phv->reset_metadata();
+        // The port stays that of this pass (PSA_PORT_RECIRCULATE if recirculated)
+        p.igParserPort.In(phv).set(ingress_port);
         p.igParserPath.In(phv).set(PACKET_PATH_RESUBMIT);
 
         if (!AdmitToIngress(std::move(bm_packet)))

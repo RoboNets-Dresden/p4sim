@@ -212,12 +212,13 @@ class P4CorePipeline : public P4SwitchCore
     void SendClone(const MirroringSessionConfig& session, std::unique_ptr<bm::Packet>&& clone);
 
     /**
-     * @brief The packet replication engine makes one copy of \p packet per port
-     * of multicast group \p mgid, for the egress
+     * @brief The packet replication engine makes the copies of \p packet for
+     * multicast group \p mgid, for the egress
      * @param packet the packet
      * @param mgid the multicast group
+     * @return the number of copies, 0 for a group that is empty or does not exist
      */
-    void Multicast(bm::Packet* packet, unsigned int mgid);
+    size_t Multicast(bm::Packet* packet, unsigned int mgid);
 
     /**
      * @brief Reset the metadata of \p copy, copy the fields of a field list from

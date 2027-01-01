@@ -460,6 +460,60 @@ nothing while they have no sink. The VOQ + fabric traffic manager
 (`EnableVoqFabric`) has trace sources of its own (`VoqEnqueue` and the like,
 [traffic-manager.md](traffic-manager.md)), and the pipeline core has no queues.
 
+### Drop trace
+
+The trace source `PacketDrop` of `P4SwitchNetDevice` reports every packet that the
+P4 pipeline of a switch or NIC drops, once, with the reason (`P4DropReason`):
+
+| Reason | The packet | Also reported by |
+|---|---|---|
+| `INGRESS` | was dropped by the P4 program in the ingress (PNA: in the main control, by `drop_packet()` or without a `send_to_port()`) | |
+| `EGRESS` | was dropped by the P4 program in the egress, where an AQM such as RED or CoDel drops | |
+| `INPUT_BUFFER_FULL` | found the input buffer full (`SwitchRate`): an arriving packet, or a resubmitted or recirculated one | `MacRxDrop`, for an arriving packet |
+| `OUTPUT_QUEUE` | was not taken by the output queues of its port, or was pushed out of them | `QueueDrop`, or the traffic manager's `Drop` |
+| `PORT_BUSY` | found its port busy, with a target profile that has no output queues | `GetEgressBusyDrops()` |
+| `EMPTY_MULTICAST_GROUP` | went to a multicast group that has no port or does not exist | |
+| `LOOP_LIMIT` | reached, with its copies, the limit of 4096 passes through the pipeline at one point in time, mostly by a resubmit, recirculation or clone without end | a warning on stderr, once |
+
+The traffic manager (`EnableVoqFabric`) also reports the drops in the egress of the
+packets that left its queues, as `EGRESS_POST_DEQUEUE_DROP`, without their id and
+together with the frames that the port refused.
+
+`P4DropTraceInfo` holds the reason, the port on which the frame arrived
+(`ingressPort`), the port that it was for (`egressPort`; `NO_PORT` if it had none
+yet), its length at this moment (BMv2's packet length register, which follows the
+headers that the program adds and removes), and its BMv2 id (`packetId` and `copyId`,
+as in the queue traces). A sink that counts the packets that an AQM in the egress of
+port 2 drops:
+
+```cpp
+void
+Dropped(uint32_t* early, const P4DropTraceInfo& info)
+{
+    if (info.reason == P4DropReason::EGRESS && info.egressPort == 2)
+    {
+        (*early)++;
+    }
+}
+
+uint32_t early = 0; // must exist until the simulation ends
+p4Device->TraceConnectWithoutContext("PacketDrop", MakeBoundCallback(&Dropped, &early));
+```
+
+`p4-codel` and `p4-red` count their drops in this way (`examples/aqm-example.h`).
+`P4DropReasonToString()` gives the name of a reason. A program that floods a frame
+to all ports and drops the copy for the port on which it arrived (L2 switches do)
+drops that copy in the egress, so the trace reports it as `EGRESS`.
+
+The trace covers a packet from its entry into the pipeline to the end of the
+egress. A frame that a port does not take afterwards (no such port, a link that is
+down, a frame shorter than an Ethernet header) is reported by `MacTxDrop`, and a
+frame that loses the lookup arbitration of a target profile by `MacRxDrop`. A clone
+request without a destination (no such session, or one whose multicast group has no
+port) gives no copy, and the trace does not report it. The rules of the queue traces
+hold: the trace fires at once, a sink must not change the switch, and without a sink
+no report is made.
+
 ### PIFOs: programmable scheduling
 
 `ns3::P4PifoScheduler` gives each port one PIFO (push-in first-out queue [1])

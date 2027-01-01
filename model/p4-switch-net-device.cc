@@ -61,6 +61,29 @@ namespace ns3
 NS_LOG_COMPONENT_DEFINE("P4SwitchNetDevice");
 NS_OBJECT_ENSURE_REGISTERED(P4SwitchNetDevice);
 
+const char*
+P4DropReasonToString(P4DropReason reason)
+{
+    switch (reason)
+    {
+    case P4DropReason::INGRESS:
+        return "INGRESS";
+    case P4DropReason::EGRESS:
+        return "EGRESS";
+    case P4DropReason::INPUT_BUFFER_FULL:
+        return "INPUT_BUFFER_FULL";
+    case P4DropReason::OUTPUT_QUEUE:
+        return "OUTPUT_QUEUE";
+    case P4DropReason::PORT_BUSY:
+        return "PORT_BUSY";
+    case P4DropReason::EMPTY_MULTICAST_GROUP:
+        return "EMPTY_MULTICAST_GROUP";
+    case P4DropReason::LOOP_LIMIT:
+        return "LOOP_LIMIT";
+    }
+    return "UNKNOWN";
+}
+
 namespace
 {
 
@@ -425,6 +448,13 @@ P4SwitchNetDevice::GetTypeId()
                             "or a PIFO a queued one with a larger rank",
                             MakeTraceSourceAccessor(&P4SwitchNetDevice::m_queueDropTrace),
                             "ns3::P4SwitchNetDevice::QueueTracedCallback")
+
+            .AddTraceSource("PacketDrop",
+                            "The P4 pipeline dropped a packet: the reason (the P4 program in the "
+                            "ingress or the egress, a full buffer or queue, ...), its ports, "
+                            "length and BMv2 id",
+                            MakeTraceSourceAccessor(&P4SwitchNetDevice::m_packetDropTrace),
+                            "ns3::P4SwitchNetDevice::DropTracedCallback")
             //
             // Trace sources designed to simulate a packet sniffer facility (tcpdump).
             //
@@ -1671,6 +1701,18 @@ P4SwitchNetDevice::NotifyQueue(QueueTrace trace, const P4QueueTraceInfo& info)
         m_queueDropTrace(info);
         break;
     }
+}
+
+bool
+P4SwitchNetDevice::HasPacketDropSinks() const
+{
+    return !m_packetDropTrace.IsEmpty();
+}
+
+void
+P4SwitchNetDevice::NotifyPacketDrop(const P4DropTraceInfo& info)
+{
+    m_packetDropTrace(info);
 }
 
 void

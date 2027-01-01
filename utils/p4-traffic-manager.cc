@@ -218,6 +218,7 @@ P4TrafficManager::DoDispose()
         ev.Cancel();
     }
     m_transmitCallback = nullptr;
+    m_dropCallback = nullptr;
     // No ports from here on: a query or a completion signal that comes later
     // finds no valid port, instead of reading the queues freed below
     m_numPorts = 0;
@@ -243,6 +244,12 @@ void
 P4TrafficManager::SetTransmitCallback(TransmitCallback cb)
 {
     m_transmitCallback = std::move(cb);
+}
+
+void
+P4TrafficManager::SetDropCallback(PayloadDropCallback cb)
+{
+    m_dropCallback = std::move(cb);
 }
 
 // ---------------------------------------------------------------------------
@@ -344,6 +351,10 @@ P4TrafficManager::EnqueueToVoq(std::unique_ptr<TmPayload> payload,
     auto drop = [&](TmDropReason reason) {
         m_stats.totalDropped++;
         m_stats.dropsByReason[static_cast<size_t>(reason)]++;
+        if (m_dropCallback && payload)
+        {
+            m_dropCallback(outPort, *payload);
+        }
         m_dropTrace(static_cast<uint8_t>(reason), inPort, outPort, priority, sizeBytes);
         NS_LOG_DEBUG("Dropped " << sizeBytes << "B pkt (" << TmDropReasonToString(reason)
                                 << ") in=" << inPort << " out=" << outPort
@@ -584,6 +595,10 @@ P4TrafficManager::EnqueueToEgress(TmItem&& item)
     auto drop = [&](TmDropReason reason) {
         m_stats.totalDropped++;
         m_stats.dropsByReason[static_cast<size_t>(reason)]++;
+        if (m_dropCallback && item.payload)
+        {
+            m_dropCallback(out, *item.payload);
+        }
         m_dropTrace(static_cast<uint8_t>(reason), in, out, prio, sizeBytes);
         NS_LOG_DEBUG("Egress drop " << sizeBytes << "B (" << TmDropReasonToString(reason)
                                     << ") out=" << out << " prio="

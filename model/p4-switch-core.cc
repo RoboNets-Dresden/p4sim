@@ -26,6 +26,7 @@
 #include "ns3/p4-switch-core.h"
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/p4sim-ns3-compat.h"
+#include "ns3/register-access-v1model.h"
 #include "ns3/simulator.h"
 
 #include <algorithm>
@@ -854,6 +855,7 @@ P4SwitchCore::LeavePipeline(uint32_t egress_port,
     {
         NS_LOG_DEBUG("Switch " << m_p4SwitchId << ": egress port " << egress_port
                                << " busy, frame dropped");
+        TraceDrop(P4DropReason::PORT_BUSY, *packet, egress_port);
         return;
     }
     EnqueueNow(egress_port, std::move(packet));
@@ -940,6 +942,23 @@ P4SwitchCore::CountReentry(const bm::Packet& packet)
              "pass packets on without end? SwitchRate (resubmit) or PipelineDelay "
              "(recirculation, egress clone) lets each pass take time, without this limit.");
     return false;
+}
+
+void
+P4SwitchCore::TraceDrop(P4DropReason reason, bm::Packet& packet, uint32_t egressPort)
+{
+    if (!m_switchNetDevice || !m_switchNetDevice->HasPacketDropSinks())
+    {
+        return;
+    }
+    P4DropTraceInfo info;
+    info.reason = reason;
+    info.ingressPort = static_cast<uint32_t>(packet.get_ingress_port());
+    info.egressPort = egressPort;
+    info.bytes = static_cast<uint32_t>(packet.get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
+    info.packetId = packet.get_packet_id();
+    info.copyId = packet.get_copy_id();
+    m_switchNetDevice->NotifyPacketDrop(info);
 }
 
 void

@@ -84,7 +84,9 @@ the default path of the switch; with `EnableVoqFabric`, `enq_qdepth` and `deq_qd
 describe other queues. The network and the measurements are in
 `examples/aqm-example.h`: the goodput and the time in the queue cover the flows in
 steady state, from 1 s until they stop sending; the drops cover the whole run, as an
-AQM acts mostly when the flows start.
+AQM acts mostly when the flows start. The trace `PacketDrop` of the switch
+([switch.md](switch.md#drop-trace)) tells the drops of the AQM from those of the full
+queue, and the examples check it against the drops that the P4 program counts.
 
 `p4-codel --model=ns3` runs the same network with an ns-3 router and ns-3's
 `CoDelQueueDisc` (or a FIFO) instead of the switch, and gives nearly the same result

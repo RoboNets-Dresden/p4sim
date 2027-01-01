@@ -194,6 +194,16 @@ class P4TrafficManager : public Object
     using TransmitCallback =
         std::function<void(uint32_t outPort, uint8_t priority, std::unique_ptr<TmPayload> payload)>;
 
+    /**
+     * \brief Hook for the packets that the buffers of the Traffic Manager drop:
+     *        what the Drop trace cannot give, the payload.
+     *
+     * Called before the Drop trace, for every TmDropReason but
+     * EGRESS_POST_DEQUEUE_DROP (the datapath has that payload, and dropped it).
+     * The payload is valid only during the call.
+     */
+    using PayloadDropCallback = std::function<void(uint32_t outPort, TmPayload& payload)>;
+
     static TypeId GetTypeId();
 
     P4TrafficManager();
@@ -216,6 +226,14 @@ class P4TrafficManager : public Object
      * \param cb callback receiving (outPort, priority, payload).
      */
     void SetTransmitCallback(TransmitCallback cb);
+
+    /**
+     * \brief Set the hook for the packets that the buffers drop. Like the transmit
+     *        callback, it belongs to the datapath, and there is one: on a switch,
+     *        the P4 core sets it for PacketDrop. An observer uses the Drop trace.
+     * \param cb callback receiving (outPort, payload).
+     */
+    void SetDropCallback(PayloadDropCallback cb);
 
     /**
      * \brief Datapath -> Traffic Manager transmit-completion signal.
@@ -442,6 +460,7 @@ class P4TrafficManager : public Object
     std::vector<bool> m_egressBusy;       ///< [out] port is serialising
     std::vector<EventId> m_egressEvent;   ///< [out] pending egress-service event
     TransmitCallback m_transmitCallback;  ///< delivery hook (set by integration)
+    PayloadDropCallback m_dropCallback;   ///< see SetDropCallback()
 
     // Completion-driven egress: the frame currently handed to the datapath and
     // awaiting a NotifyEgressTxComplete() for that output port.

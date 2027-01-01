@@ -188,6 +188,10 @@ admitted, 6 is reported by the core after the dequeue:
 6. `EGRESS_POST_DEQUEUE_DROP`: the egress pipeline dropped the frame, or the port
    could not send it
 
+The trace `PacketDrop` of the switch ([switch.md](switch.md#drop-trace)) reports
+the drops 1 to 5 as `OUTPUT_QUEUE`, and a drop by the P4 program in the egress as
+`EGRESS`, with the BMv2 id of the packet.
+
 ## 6. Tests and examples
 
 `./test.py -s p4-traffic-manager` runs 14 unit tests of the TM alone: enqueue and

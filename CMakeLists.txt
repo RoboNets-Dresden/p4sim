@@ -353,6 +353,7 @@ build_lib(
         test/link-framing-test-suite.cc
         test/p4-controller-test-suite.cc
         test/p4-digest-test-suite.cc
+        test/p4-drop-trace-test-suite.cc
         test/p4-externs-test-suite.cc
         test/p4-flow-table-loader-test-suite.cc
         test/p4sim-test-suite.cc

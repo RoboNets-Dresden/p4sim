@@ -7,6 +7,7 @@
 //   0x9002  removes the second of the two tags after the Ethernet header, which
 //           fill the header stack `tags`, and resubmits
 //   0x9003  recirculates; the recirculated pass resubmits
+//   0x9004  nothing; the frame has two tags, as 0x9002
 //
 // A resubmitted pass must get the frame and the ingress_port of the pass before
 // it, and its parser must start with no valid header and an empty stack. It writes
@@ -15,6 +16,9 @@
 //   destination, bits 23:16  1 if `added` is valid
 //   destination, bits 31:24  1 if the parser failed
 //   source, bits 7:0         ingress_port (0xfa for PSA_PORT_RECIRCULATE)
+//
+// The egress parser extracts the tags again, so it must start with an empty stack
+// too. Bits 39:32 of the destination MAC are 1 if it failed.
 
 #include <core.p4>
 #include <bmv2/psa.p4>
@@ -45,6 +49,7 @@ parser IngressParserImpl(packet_in pkt, out headers_t hdr, inout empty_t meta,
         pkt.extract(hdr.ethernet);
         transition select(hdr.ethernet.etherType) {
             0x9002: parse_tags;
+            0x9004: parse_tags;
             default: accept;
         }
     }
@@ -103,6 +108,15 @@ parser EgressParserImpl(packet_in pkt, out headers_t hdr, inout empty_t meta,
                         in empty_t clone_e2e_meta) {
     state start {
         pkt.extract(hdr.ethernet);
+        transition select(hdr.ethernet.etherType) {
+            0x9002: parse_tags;
+            0x9004: parse_tags;
+            default: accept;
+        }
+    }
+    state parse_tags {
+        pkt.extract(hdr.tags.next);
+        pkt.extract(hdr.tags.next);
         transition accept;
     }
 }
@@ -111,6 +125,9 @@ control EgressImpl(inout headers_t hdr, inout empty_t meta,
                    in psa_egress_input_metadata_t istd,
                    inout psa_egress_output_metadata_t ostd) {
     apply {
+        if (istd.parser_error != error.NoError) {
+            hdr.ethernet.dstAddr[39:32] = 1;
+        }
     }
 }
 
@@ -120,6 +137,7 @@ control EgressDeparserImpl(packet_out pkt, out empty_t clone_e2e_meta,
                            in psa_egress_deparser_input_metadata_t edstd) {
     apply {
         pkt.emit(hdr.ethernet);
+        pkt.emit(hdr.tags);
     }
 }
 

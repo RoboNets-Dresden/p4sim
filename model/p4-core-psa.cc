@@ -161,7 +161,9 @@ P4CorePsa::ProcessEgress(size_t out_port,
     bm::PHV* phv = bm_packet->get_phv();
     const ProgramObjects& p = Program(phv);
 
+    // The egress parser starts with no valid header and empty header stacks
     phv->reset();
+    phv->reset_header_stacks();
     p.egParserPort.In(phv).set(out_port);
     p.egTimestamp.In(phv).set(GetTimeStamp());
 

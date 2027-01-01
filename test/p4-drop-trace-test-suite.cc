@@ -19,6 +19,7 @@
  * - A frame to a multicast group without ports goes nowhere; a clone request
  *   without a destination is no drop.
  * - A frame that goes back into the pipeline without end is dropped.
+ * - The log of P4SwitchCore has one line for each drop.
  */
 
 #include "ns3/core-module.h"
@@ -33,6 +34,7 @@
 
 #include <bm/bm_sim/simple_pre_lag.h>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -270,6 +272,75 @@ CountPackets(const std::vector<Drop>& drops)
     return ids.size();
 }
 
+/// Takes the log while it exists, with the DEBUG lines of P4SwitchCore. If they were
+/// on before (NS_LOG), they stay on, and the log is printed at the end.
+class DropLog
+{
+  public:
+    DropLog()
+        : m_wasOn(LogComponent::GetComponentList()->at("P4SwitchCore")->IsEnabled(LOG_DEBUG)),
+          m_clog(std::clog.rdbuf(m_log.rdbuf()))
+    {
+        LogComponentEnable("P4SwitchCore", LOG_DEBUG);
+    }
+
+    ~DropLog()
+    {
+        std::clog.rdbuf(m_clog);
+        if (m_wasOn)
+        {
+            std::clog << m_log.str();
+        }
+        else
+        {
+            LogComponentDisable("P4SwitchCore", LOG_DEBUG);
+        }
+    }
+
+    DropLog(const DropLog&) = delete;
+    DropLog& operator=(const DropLog&) = delete;
+
+    /// \return the lines about dropped packets, each from the id of the packet on
+    std::string Drops() const
+    {
+        std::istringstream log(m_log.str());
+        std::string drops;
+        for (std::string line; std::getline(log, line);)
+        {
+            if (line.find(" dropped: ") != std::string::npos)
+            {
+                drops += line.substr(line.find("packet ")) + "\n";
+            }
+        }
+        return drops;
+    }
+
+    /// \param drops what the trace reported
+    /// \return what Drops() should give
+    static std::string Expected(const std::vector<Drop>& drops)
+    {
+        std::ostringstream s;
+#ifdef NS3_LOG_ENABLE // a release build has no log
+        for (const Drop& d : drops)
+        {
+            s << "packet " << d.info.packetId << "." << d.info.copyId << " from port "
+              << d.info.ingressPort;
+            if (d.info.egressPort != NO_PORT)
+            {
+                s << " for port " << d.info.egressPort;
+            }
+            s << " dropped: " << P4DropReasonToString(d.info.reason) << "\n";
+        }
+#endif
+        return s.str();
+    }
+
+  private:
+    bool m_wasOn;             ///< the DEBUG lines were on before
+    std::ostringstream m_log; ///< the log
+    std::streambuf* m_clog;   ///< where it goes otherwise
+};
+
 } // namespace
 
 /**
@@ -291,7 +362,8 @@ class DropTraceTestCase : public TestCase
 /**
  * \ingroup p4sim-tests
  * The P4 program drops a frame in the ingress and one in the egress, and
- * forwards a third from port 0 to port 1: two drops, each where the frame was.
+ * forwards a third from port 0 to port 1: two drops, each where the frame was,
+ * also in the log.
  */
 class ProgramDropTestCase : public DropTraceTestCase
 {
@@ -313,6 +385,7 @@ class ProgramDropTestCase : public DropTraceTestCase
     {
         Network net;
         Build(net, m_options);
+        DropLog log;
         SendAt(net, MilliSeconds(1), 0, "00:00:00:00:00:dd", 114);
         SendAt(net, MilliSeconds(2), 0, "00:00:00:00:00:ee", 214);
         SendAt(net, MilliSeconds(3), 0, "00:00:00:00:00:01", 314);
@@ -320,6 +393,7 @@ class ProgramDropTestCase : public DropTraceTestCase
         Simulator::Run();
         NS_TEST_EXPECT_MSG_EQ(Str(net.drops), m_expected, "The drops");
         NS_TEST_EXPECT_MSG_EQ(CountPackets(net.drops), net.drops.size(), "Each packet once");
+        NS_TEST_EXPECT_MSG_EQ(log.Drops(), DropLog::Expected(net.drops), "The log");
         for (size_t i = 0; i < net.drops.size(); i++)
         {
             NS_TEST_EXPECT_MSG_GT(net.drops[i].time, MilliSeconds(i + 1), "Drop " << i);
@@ -694,6 +768,7 @@ class MulticastDropTestCase : public DropTraceTestCase
     {
         Network net;
         Build(net, m_options);
+        DropLog log;
         auto pre = net.sw->GetCore()->get_component<bm::McSimplePreLAG>();
         bool ok = true;
         bm::McSimplePre::mgrp_hdl_t group = 0;
@@ -717,6 +792,7 @@ class MulticastDropTestCase : public DropTraceTestCase
         NS_TEST_EXPECT_MSG_EQ(Str(net.drops),
                               "EMPTY_MULTICAST_GROUP 0->- 100; EMPTY_MULTICAST_GROUP 0->- 200; ",
                               "The drops");
+        NS_TEST_EXPECT_MSG_EQ(log.Drops(), DropLog::Expected(net.drops), "The log");
         NS_TEST_ASSERT_MSG_EQ(net.arrivals.size(), 1, "The third frame arrives");
         NS_TEST_EXPECT_MSG_EQ(net.arrivals[0].bytes, 300, "with its length");
     }

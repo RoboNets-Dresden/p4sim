@@ -505,9 +505,9 @@ class P4SwitchCore : public P4ProgramCore
     bool CountReentry(const bm::Packet& packet);
 
     /**
-     * @brief Report a packet that the pipeline drops now to the trace PacketDrop
-     *        of the device; without a sink it does nothing. Each core calls it
-     *        once for a packet, where it drops it.
+     * @brief Report a packet that the pipeline drops now: one line in the log of
+     *        P4SwitchCore (level DEBUG), and the trace PacketDrop of the device if
+     *        it has a sink. Each core calls it once for a packet, where it drops it.
      * @param reason why
      * @param packet the packet
      * @param egressPort the port that it was for, if it had one

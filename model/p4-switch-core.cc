@@ -947,6 +947,12 @@ P4SwitchCore::CountReentry(const bm::Packet& packet)
 void
 P4SwitchCore::TraceDrop(P4DropReason reason, bm::Packet& packet, uint32_t egressPort)
 {
+    NS_LOG_DEBUG("Switch " << m_p4SwitchId << ": packet " << packet.get_packet_id() << "."
+                           << packet.get_copy_id() << " from port " << packet.get_ingress_port()
+                           << (egressPort == P4DropTraceInfo::NO_PORT
+                                   ? std::string()
+                                   : " for port " + std::to_string(egressPort))
+                           << " dropped: " << P4DropReasonToString(reason));
     if (!m_switchNetDevice || !m_switchNetDevice->HasPacketDropSinks())
     {
         return;

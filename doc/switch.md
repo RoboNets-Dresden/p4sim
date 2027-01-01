@@ -514,6 +514,17 @@ port) gives no copy, and the trace does not report it. The rules of the queue tr
 hold: the trace fires at once, a sink must not change the switch, and without a sink
 no report is made.
 
+The log of the component `P4SwitchCore` has one line for each of these drops, at
+level DEBUG, also without a sink. As all logs of ns-3, it is off by default, and the
+build profiles `release` and `optimized` do not have it. The id of the packet is
+`packetId.copyId`:
+
+```console
+$ NS_LOG="P4SwitchCore=level_debug|prefix_time" ./ns3 run ...
++0.001000091s Switch 1: packet 0.0 from port 0 dropped: INGRESS
++0.002000171s Switch 1: packet 1.0 from port 0 for port 1 dropped: EGRESS
+```
+
 ### PIFOs: programmable scheduling
 
 `ns3::P4PifoScheduler` gives each port one PIFO (push-in first-out queue [1])

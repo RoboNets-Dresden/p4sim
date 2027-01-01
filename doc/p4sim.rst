@@ -458,7 +458,8 @@ Output
   builds on P4sim.
 * **Logging** -- each component has its own ``NS_LOG`` component
   (e.g. ``P4SwitchNetDevice``, ``P4CoreV1model``, ``P4Controller``), and BMv2
-  writes its pipeline log as set by ``BmLogLevel``.
+  writes its pipeline log as set by ``BmLogLevel``.  ``P4SwitchCore`` has a line
+  for each packet that the P4 pipeline drops, with the reason (level DEBUG).
 
 Portable Paths
 ==============

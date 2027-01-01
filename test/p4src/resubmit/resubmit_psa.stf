@@ -1,0 +1,32 @@
+# Resubmit on PSA (resubmit_psa.p4): a resubmitted pass starts with the frame, the
+# length and the ingress_port of the pass before it, no valid header and an empty
+# header stack. 9001: the first pass adds a header (dead), 9002: it removes one of
+# the two tags (aaaa bbbb), 9003: it recirculates, and the recirculated pass
+# resubmits. In the destination MAC, a resubmitted pass sets bits 15:8 to 1, bits
+# 23:16 to 1 if the added header is still valid, and bits 31:24 to 1 if the parser
+# failed; the low byte of the source MAC gets its ingress_port.
+# The egress parser extracts the tags again (also of 9004, not resubmitted): bits
+# 39:32 of the destination MAC are 1 if it failed.
+
+#        dst          src          type
+packet 2 000000000001 000000000000 9000            00000001   # A, not resubmitted
+packet 2 000000000001 000000000000 9001            00000002   # B, adds a header and resubmits
+packet 2 000000000001 000000000000 9002 aaaa bbbb  00000003   # C, removes a tag and resubmits
+at 1100
+packet 2 000000000001 000000000000 9003            00000004   # D, recirculates, then resubmits
+at 1200
+packet 2 000000000001 000000000000 9004 aaaa bbbb  00000005   # E, tags, not resubmitted
+
+expect 1 000000000001 000000000000 9000            00000001   # A
+expect 1 000000000101 000000000002 9001            00000002   # B
+expect 1 000000000101 000000000002 9002 aaaa bbbb  00000003   # C
+expect 1 000000000101 0000000000fa 9003            00000004   # D, from PSA_PORT_RECIRCULATE
+expect 1 000000000001 000000000000 9004 aaaa bbbb  00000005   # E
+
+# The queues count the bytes of the frame that arrived
+enqueue 1 18            # A
+enqueue 1 18            # B
+enqueue 1 22            # C
+enqueue 4294967290 18   # D, to PSA_PORT_RECIRCULATE
+enqueue 1 18            # D
+enqueue 1 22            # E
